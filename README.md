@@ -21,7 +21,7 @@ pip install -e .
 
 ## Reproducible Commands
 
-**Run a 5-flow simulation (AIMD, 30 simulated seconds, 10 Mbps link):**
+**Run a Track C congestion-control experiment (AIMD, 5 flows, 30 simulated seconds, 10 Mbps link):**
 
 ```bash
 python -m src.simulator \

@@ -1,4 +1,4 @@
-"""Execute the simulator command-line interface."""
+"""Run the configurable Track C simulator experiment."""
 
 from .cli import main
 

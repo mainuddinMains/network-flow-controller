@@ -49,25 +49,40 @@ class TrafficGenerator:
         """Validate parameters and create one Flow per requested flow."""
         if not isinstance(n_flows, int) or isinstance(n_flows, bool) or n_flows < 1:
             raise ValueError("n_flows must be a positive integer")
-        if not isinstance(packet_bytes, int) or isinstance(packet_bytes, bool) or packet_bytes < 1:
+        if (
+            not isinstance(packet_bytes, int)
+            or isinstance(packet_bytes, bool)
+            or packet_bytes < 1
+        ):
             raise ValueError("packet_bytes must be a positive integer")
-        if not math.isfinite(background_bytes_per_second) or background_bytes_per_second < 0:
-            raise ValueError("background_bytes_per_second must be finite and non-negative")
+        if (
+            not math.isfinite(background_bytes_per_second)
+            or background_bytes_per_second < 0
+        ):
+            raise ValueError(
+                "background_bytes_per_second must be finite and non-negative"
+            )
 
         if start_times is None:
             start_times = [0.0] * n_flows
         elif len(start_times) != n_flows:
             raise ValueError("start_times must contain one entry per flow")
+        if any(not math.isfinite(time) or time < 0 for time in start_times):
+            raise ValueError("start_times must be finite and non-negative")
 
         self.background_bytes_per_second = float(background_bytes_per_second)
         self.packet_bytes = int(packet_bytes)
 
-        self.flows: dict[int, Flow] = {
-            i: Flow(
-                flow_id=i,
-                controller=controller_factory(),
-                start_time=float(start_times[i]),
+        self.flows: dict[int, Flow] = {}
+        for flow_id in range(n_flows):
+            controller = controller_factory()
+            if controller is None or any(
+                controller is flow.controller for flow in self.flows.values()
+            ):
+                raise ValueError("controller_factory must return a new controller")
+            self.flows[flow_id] = Flow(
+                flow_id=flow_id,
+                controller=controller,
+                start_time=float(start_times[flow_id]),
                 packet_bytes=self.packet_bytes,
             )
-            for i in range(n_flows)
-        }

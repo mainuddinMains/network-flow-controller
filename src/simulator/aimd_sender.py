@@ -67,6 +67,12 @@ class AIMDSender:
         min_timeout: float = DEFAULT_MIN_TIMEOUT_S,
     ) -> None:
         """Validate settings and create the controller."""
+        if (
+            not isinstance(destination, int)
+            or isinstance(destination, bool)
+            or not 0 <= destination <= 0xFFFF
+        ):
+            raise ValueError("destination must be an integer between 0 and 65535")
         if HEADER_SIZE + len(payload) > MAX_PACKET_SIZE_B:
             raise ValueError("payload is too large for one packet")
         if duration <= 0:
@@ -150,7 +156,7 @@ class AIMDSender:
                 self.destination, self.payload, timeout=self.probe_timeout
             )
             self.sent += 1
-        except (OSError, RuntimeError) as error:
+        except (OSError, RuntimeError, ValueError) as error:
             self.send_errors += 1
             self._log_event(
                 "error",

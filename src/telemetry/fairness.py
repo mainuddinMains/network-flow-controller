@@ -1,5 +1,7 @@
 """Fairness metrics for concurrent flows."""
 
+import math
+
 
 def jains_fairness(throughputs: list[float]) -> float:
     """Return Jain's fairness index for a set of per-flow throughputs.
@@ -12,10 +14,12 @@ def jains_fairness(throughputs: list[float]) -> float:
     """
     if not throughputs:
         raise ValueError("throughputs must contain at least one flow")
-    if any(x < 0 for x in throughputs):
-        raise ValueError("throughputs must be non-negative")
-    sum_sq = sum(x * x for x in throughputs)
-    if sum_sq == 0:
+    if any(not math.isfinite(x) or x < 0 for x in throughputs):
+        raise ValueError("throughputs must be finite and non-negative")
+    scale = max(throughputs)
+    if scale == 0:
         return 1.0
-    total = sum(throughputs)
-    return (total * total) / (len(throughputs) * sum_sq)
+    normalized = [value / scale for value in throughputs]
+    total = sum(normalized)
+    sum_sq = sum(value * value for value in normalized)
+    return (total * total) / (len(normalized) * sum_sq)

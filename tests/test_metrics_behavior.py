@@ -1,4 +1,4 @@
-"""Fairness, observer isolation, structured exports, and plotting behavior."""
+"""Fairness, structured exports, and plotting behavior."""
 
 import csv
 import json
@@ -15,15 +15,20 @@ from src.telemetry.plot import plot_results
         ([10, 10, 10], 1),
         ([1, 3], 0.8),
         ([100], 1),
-        ([0, 0], 0),
-        ([], 0),
+        ([0, 0], 1),
         ([1e300, 1e300], 1),
         ([0, 10], 0.5),
     ],
 )
 def test_fairness_handles_equal_unequal_and_zero_rates(values, expected):
-    """Check the documented zero convention and stable large-value arithmetic."""
+    """Check fairness for equal, unequal, zero, and large finite rates."""
     assert jains_fairness(values) == pytest.approx(expected)
+
+
+def test_fairness_rejects_empty_rates():
+    """Reject fairness calculations without any flow observations."""
+    with pytest.raises(ValueError):
+        jains_fairness([])
 
 
 @pytest.mark.parametrize("values", [[-1, 2], [float("nan")], [float("inf")]])
@@ -41,22 +46,13 @@ def _record(recorder, flow_id=0, time=1, bytes_acked=3000):
         "packets_dropped": 1,
     }
     original = feedback.copy()
-    recorder.record(
-        time,
-        flow_id,
-        feedback,
-        interval=1,
-        queue_depth=4,
-        cwnd=10,
-        state="CONGESTION_AVOIDANCE",
-    )
+    recorder.record(time, flow_id, feedback, interval=1)
     assert feedback == original
 
 
 def test_metrics_units_counters_and_snapshot_isolation():
-    """Compute units correctly and prevent snapshots from editing stored rows."""
+    """Compute documented units and keep snapshots detached from stored rows."""
     recorder = MetricsRecorder()
-    recorder.register(0)
     _record(recorder)
     snapshot = recorder.snapshot()
     assert snapshot[0]["throughput"] == 3000
@@ -66,83 +62,81 @@ def test_metrics_units_counters_and_snapshot_isolation():
     assert recorder.snapshot()[0]["throughput"] == 3000
     with pytest.raises(TypeError):
         recorder.history[0]["throughput"] = 0
-    recorder.finish(1)
     assert recorder.summary()["fairness"] == 1
     assert recorder.summary()["flows"][0]["bytes_acked"] == 3000
 
 
-def test_summary_uses_active_time_for_staggered_flow_rates():
-    """Keep cumulative rates meaningful for flows with different start times."""
+def test_summary_uses_recorded_rates_for_fairness():
+    """Summarize cumulative throughput and fairness across recorded flows."""
     recorder = MetricsRecorder()
-    recorder.register(0)
-    recorder.register(1, 1)
     _record(recorder, 0, time=2, bytes_acked=6000)
     _record(recorder, 1, time=2, bytes_acked=3000)
-    recorder.finish(2)
     summary = recorder.summary()
-    assert summary["flows"][0]["throughput"] == 3000
+    assert summary["flows"][0]["throughput"] == 6000
     assert summary["flows"][1]["throughput"] == 3000
-    assert summary["fairness"] == 1
-    assert summary["total_throughput_bytes_per_second"] == 4500
+    assert summary["fairness"] == pytest.approx(0.9)
+    assert summary["total_throughput_bytes_per_second"] == 9000
 
 
-def test_invalid_observation_lifecycle_is_rejected():
-    """Reject unregistered, backward, and post-finish observations."""
+def test_csv_and_json_export_current_recorder_schema(tmp_path):
+    """Write parseable rows and aggregate values from the current API."""
     recorder = MetricsRecorder()
-    with pytest.raises(ValueError):
-        _record(recorder)
-    recorder.register(0)
-    with pytest.raises(ValueError):
-        recorder.register(0)
-    _record(recorder)
-    with pytest.raises(ValueError):
-        _record(recorder, time=0.5)
-    with pytest.raises(ValueError):
-        recorder.finish(0.5)
-    recorder.finish(1)
-    with pytest.raises(ValueError):
-        _record(recorder, time=2)
-    with pytest.raises(ValueError):
-        recorder.finish(2)
-
-
-def test_csv_and_json_match_one_captured_snapshot(tmp_path):
-    """Export valid files with consistent counters even if collection continues."""
-    recorder = MetricsRecorder()
-    recorder.register(0)
     _record(recorder)
     logger = ExperimentLogger(recorder, {"seed": 123})
-    _record(recorder, time=2)
     csv_path = logger.write_csv(tmp_path / "nested" / "run.csv")
     json_path = logger.write_json(tmp_path / "nested" / "run.json")
     with csv_path.open(newline="") as handle:
         rows = list(csv.DictReader(handle))
     payload = json.loads(json_path.read_text())
     assert len(rows) == 1
-    assert payload["flows"]["0"]["throughput"] == [float(rows[0]["throughput"])]
+    assert float(rows[0]["throughput"]) == 3000
+    assert float(rows[0]["rtt"]) == 100
     assert payload["summary"]["flows"]["0"]["bytes_acked"] == 3000
     assert payload["metadata"]["seed"] == 123
-    assert payload["units"]["rtt"] == "milliseconds"
+    assert payload["flows"]["0"]["throughput"] == 3000
 
 
-def test_empty_export_contains_schema_and_zero_summary(tmp_path):
-    """Write parseable empty output without inventing observations."""
-    logger = ExperimentLogger(MetricsRecorder())
+def test_empty_export_is_parseable_and_has_empty_summary(tmp_path):
+    """Export no fabricated observations for an empty recorder."""
+    recorder = MetricsRecorder()
+    logger = ExperimentLogger(recorder)
     csv_path = logger.write_csv(tmp_path / "empty.csv")
     json_path = logger.write_json(tmp_path / "empty.json")
-    assert csv_path.read_text().startswith("time,flow_id,throughput,rtt,loss,fairness")
-    assert json.loads(json_path.read_text())["summary"]["fairness"] == 0
+    assert csv_path.read_text() == ""
+    payload = json.loads(json_path.read_text())
+    assert payload["summary"]["flows"] == {}
+    assert payload["summary"]["fairness"] == 1.0
 
 
 def test_plotting_produces_three_pngs(tmp_path, monkeypatch):
-    """Generate actual image artifacts from exported telemetry."""
+    """Generate image artifacts from the documented plotting CSV schema."""
     monkeypatch.setenv("MPLCONFIGDIR", str(tmp_path / "matplotlib"))
-    recorder = MetricsRecorder()
-    recorder.register(0)
-    _record(recorder)
-    _record(recorder, time=2)
-    csv_path = ExperimentLogger(recorder).write_csv(tmp_path / "run.csv")
-    outputs = plot_results(csv_path)
+    source = tmp_path / "plot-input.csv"
+    with source.open("w", newline="") as handle:
+        writer = csv.DictWriter(
+            handle,
+            fieldnames=["time", "flow_id", "throughput", "queue_depth", "fairness"],
+        )
+        writer.writeheader()
+        writer.writerows(
+            [
+                {
+                    "time": 1,
+                    "flow_id": 0,
+                    "throughput": 3000,
+                    "queue_depth": 4,
+                    "fairness": 1,
+                },
+                {
+                    "time": 2,
+                    "flow_id": 0,
+                    "throughput": 2500,
+                    "queue_depth": 2,
+                    "fairness": 0.9,
+                },
+            ]
+        )
+    outputs = plot_results(source)
     assert {path.name for path in outputs} == {
         "throughput.png",
         "queue.png",

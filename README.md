@@ -111,6 +111,8 @@ are implemented.
 | `src/telemetry/` | Metrics, Jain's fairness index, ExperimentLogger |
 | `src/integration.py` | Orchestration wiring algorithm ↔ simulator ↔ telemetry |
 
+[![Architecture diagram of mainuddinmains/network-flow-controller](https://repodocs.vercel.app/mainuddinmains/network-flow-controller/diagram.png)](https://repodocs.vercel.app/mainuddinmains/network-flow-controller?utm_source=readme&utm_medium=picture)
+
 ## Documentation
 
 - [Algorithm design](docs/algorithm-design.md)

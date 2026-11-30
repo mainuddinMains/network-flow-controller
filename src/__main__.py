@@ -1,4 +1,4 @@
-"""Execute the same simulation interface through python -m src."""
+"""Run the configurable Track C experiment through python -m src."""
 
 from .simulator.cli import main
 

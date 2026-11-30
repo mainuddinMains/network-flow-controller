@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import csv
 import logging
+import math
 import socket
 import struct
 import threading
 import time
+import uuid
 from dataclasses import dataclass
+from pathlib import Path
 
 from src.telemetry.netlog import format_event, get_device_logger
 
@@ -45,17 +49,23 @@ class OutstandingProbe:
     destination: int
     sent_at: float
     deadline: float
+    sent_at_wall: float = 0.0
+    payload: str = ""
 
 
 @dataclass(frozen=True)
 class ProbeResult:
-    """Immutable record of a completed probe (success or timeout)."""
+    """Immutable record of a probe result, including send and reply failures."""
 
-    identifier: int
+    identifier: int | None
     destination: int
     status: str
     rtt: float | None
     completed_at: float
+    sent_at: float = 0.0
+    sent_at_wall: float = 0.0
+    completed_at_wall: float = 0.0
+    payload: str = ""
 
 
 class Host:
@@ -73,6 +83,11 @@ class Host:
         virtual_address,
         entry_router_address,
         probe_timeout: float = DEFAULT_PROBE_TIMEOUT_S,
+        fixed_destination: int | None = None,
+        fixed_rate: float | None = None,
+        fixed_duration: float | None = None,
+        fixed_count: int | None = None,
+        fixed_output: str | Path | None = None,
     ):
         """
         :param IP_ADDRESS: Real IP address the host socket binds to.
@@ -80,6 +95,11 @@ class Host:
         :param virtual_address: This host's address in the mini internet.
         :param entry_router_address: Virtual address of the first-hop router.
         :param probe_timeout: Seconds to wait for an echo reply before timeout.
+        :param fixed_destination: Optional fixed-rate sender destination.
+        :param fixed_rate: Optional packets-per-second fixed send rate.
+        :param fixed_duration: Optional fixed sender duration in seconds.
+        :param fixed_count: Optional fixed sender packet count.
+        :param fixed_output: Optional CSV path for fixed sender records.
         """
         if not isinstance(probe_timeout, (int, float)) or isinstance(
             probe_timeout, bool
@@ -94,6 +114,11 @@ class Host:
         self.meta_port = PORT
         self.virtual_address = virtual_address
         self.probe_timeout = float(probe_timeout)
+        self.fixed_destination = fixed_destination
+        self.fixed_rate = fixed_rate
+        self.fixed_duration = fixed_duration
+        self.fixed_count = fixed_count
+        self.fixed_output = fixed_output
 
         self.socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.socket.bind((self.meta_ip, self.meta_port))
@@ -110,6 +135,8 @@ class Host:
         self._storage_lock = threading.Lock()
         self._probe_lock = threading.Lock()
         self._next_identifier = 0
+        self._fixed_sequence = 0
+        self._fixed_run_id = uuid.uuid4().hex[:12]
         self._outstanding: dict[int, OutstandingProbe] = {}
         self._probe_results: list[ProbeResult] = []
         self._listener_thread: threading.Thread | None = None
@@ -198,6 +225,10 @@ class Host:
                     status="timeout",
                     rtt=None,
                     completed_at=now,
+                    sent_at=probe.sent_at,
+                    sent_at_wall=probe.sent_at_wall,
+                    completed_at_wall=time.time(),
+                    payload=probe.payload,
                 )
                 self._probe_results.append(result)
                 expired.append(result)
@@ -391,6 +422,10 @@ class Host:
                     status="timeout",
                     rtt=None,
                     completed_at=now,
+                    sent_at=probe.sent_at,
+                    sent_at_wall=probe.sent_at_wall,
+                    completed_at_wall=time.time(),
+                    payload=probe.payload,
                 )
                 self._probe_results.append(result)
                 self._log_event(
@@ -412,6 +447,10 @@ class Host:
                 status="success",
                 rtt=rtt,
                 completed_at=now,
+                sent_at=probe.sent_at,
+                sent_at_wall=probe.sent_at_wall,
+                completed_at_wall=time.time(),
+                payload=probe.payload,
             )
             self._probe_results.append(result)
 
@@ -501,12 +540,20 @@ class Host:
 
         identifier = self._allocate_identifier()
         sent_at = time.monotonic()
+        sent_at_wall = time.time()
+        payload_text = (
+            payload.decode("utf-8", errors="replace")
+            if isinstance(payload, (bytes, bytearray))
+            else str(payload)
+        )
         deadline = sent_at + timeout_s
         probe = OutstandingProbe(
             identifier=identifier,
             destination=destination,
             sent_at=sent_at,
+            sent_at_wall=sent_at_wall,
             deadline=deadline,
+            payload=payload_text,
         )
 
         with self._probe_lock:
@@ -532,6 +579,162 @@ class Host:
         # Recalculate recv timeout against this probe's deadline.
         self._wake_listener()
         return identifier
+
+    def run_fixed_rate(
+        self,
+        destination: int,
+        rate: float,
+        *,
+        duration: float | None = None,
+        count: int | None = None,
+        output: str | Path | None = None,
+    ) -> tuple[ProbeResult, ...]:
+        """Send echo probes at a fixed rate until duration or count is reached.
+
+        :param destination: Virtual destination address.
+        :param rate: Positive number of probes sent per second.
+        :param duration: Optional maximum sender duration in seconds.
+        :param count: Optional maximum number of probes to send.
+        :param output: Optional CSV destination for per-probe records.
+        :returns: Probe results in completion order.
+        """
+        if not isinstance(destination, int) or isinstance(destination, bool):
+            raise ValueError("destination must be an integer")
+        if not 0 <= destination <= 0xFFFF:
+            raise ValueError("destination must be between 0 and 65535")
+        if not isinstance(rate, (int, float)) or isinstance(rate, bool):
+            raise ValueError("rate must be a positive number")
+        if not math.isfinite(rate) or rate <= 0:
+            raise ValueError("rate must be finite and positive")
+        if duration is not None:
+            if not isinstance(duration, (int, float)) or isinstance(duration, bool):
+                raise ValueError("duration must be a positive number")
+            if not math.isfinite(duration) or duration <= 0:
+                raise ValueError("duration must be finite and positive")
+        if count is not None:
+            if not isinstance(count, int) or isinstance(count, bool) or count < 1:
+                raise ValueError("count must be a positive integer")
+        if duration is None and count is None:
+            raise ValueError("duration or count is required")
+
+        was_running = (
+            self._listener_thread is not None
+            and self._listener_thread.is_alive()
+        )
+        with self._probe_lock:
+            result_start = len(self._probe_results)
+        if not was_running:
+            self.start()
+
+        interval = 1.0 / float(rate)
+        started_at = time.monotonic()
+        sent_count = 0
+        next_send = started_at
+        try:
+            while True:
+                now = time.monotonic()
+                if duration is not None and now - started_at >= duration:
+                    break
+                if count is not None and sent_count >= count:
+                    break
+
+                if now < next_send:
+                    time.sleep(min(interval, next_send - now))
+                    continue
+
+                with self._probe_lock:
+                    sequence = self._fixed_sequence
+                    self._fixed_sequence += 1
+                payload = f"probe-{self._fixed_run_id}-{sequence}"
+                sent_at = time.monotonic()
+                sent_at_wall = time.time()
+                try:
+                    self.send_probe(destination, payload)
+                except (OSError, RuntimeError, ValueError) as error:
+                    completed_at = time.monotonic()
+                    completed_at_wall = time.time()
+                    failure = ProbeResult(
+                        identifier=None,
+                        destination=destination,
+                        status="send_failed",
+                        rtt=None,
+                        completed_at=completed_at,
+                        sent_at=sent_at,
+                        sent_at_wall=sent_at_wall,
+                        completed_at_wall=completed_at_wall,
+                        payload=payload,
+                    )
+                    with self._probe_lock:
+                        self._probe_results.append(failure)
+                    self._log_event(
+                        "error",
+                        _level=logging.ERROR,
+                        reason="fixed_rate_send_failed",
+                        id=failure.identifier,
+                        dest=destination,
+                        error=repr(error),
+                    )
+                sent_count += 1
+                next_send += interval
+
+            deadline = time.monotonic() + self.probe_timeout + 0.1
+            while time.monotonic() < deadline:
+                self._expire_probes()
+                if not self.outstanding_probe_ids():
+                    break
+                time.sleep(_MIN_SOCKET_TIMEOUT_S)
+            self._expire_probes()
+            with self._probe_lock:
+                results = list(self._probe_results[result_start:])
+        finally:
+            if not was_running:
+                self.shutdown()
+
+        results.sort(key=lambda result: result.sent_at)
+        if output is not None:
+            self.write_fixed_rate_csv(output, tuple(results))
+        return tuple(results)
+
+    def write_fixed_rate_csv(
+        self,
+        path: str | Path,
+        results: tuple[ProbeResult, ...] | None = None,
+    ) -> Path:
+        """Write completed probe records to a telemetry-readable CSV file."""
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fieldnames = (
+            "identifier",
+            "destination",
+            "payload",
+            "sent_at_unix_seconds",
+            "sent_monotonic_seconds",
+            "reply_received",
+            "rtt_seconds",
+            "status",
+            "completed_at_unix_seconds",
+            "completed_monotonic_seconds",
+        )
+        with path.open("w", newline="", encoding="utf-8") as file:
+            writer = csv.DictWriter(file, fieldnames=fieldnames)
+            writer.writeheader()
+            result_rows = results if results is not None else self.probe_results()
+            for result in result_rows:
+                writer.writerow(
+                    {
+                        "identifier": result.identifier,
+                        "destination": result.destination,
+                        "payload": result.payload,
+                        "sent_at_unix_seconds": result.sent_at_wall,
+                        "sent_monotonic_seconds": result.sent_at,
+                        "reply_received": result.status == "success",
+                        "rtt_seconds": "" if result.rtt is None else result.rtt,
+                        "status": result.status,
+                        "completed_at_unix_seconds": result.completed_at_wall,
+                        "completed_monotonic_seconds": result.completed_at,
+                    }
+                )
+        return path
 
     # ------------------------------------------------------------------
     # Loops
@@ -598,8 +801,22 @@ class Host:
                 self._expire_probes()
 
     def operation_loop(self):
-
+        """Run fixed-rate mode when configured, otherwise accept echo commands."""
         self._log_event("start")
+
+        if (
+            self.fixed_destination is not None
+            and self.fixed_rate is not None
+        ):
+            self.run_fixed_rate(
+                self.fixed_destination,
+                self.fixed_rate,
+                duration=self.fixed_duration,
+                count=self.fixed_count,
+                output=self.fixed_output,
+            )
+            self._log_event("fixed_rate_complete")
+            return
 
         # TODO: Write new host messaging protocol. The "input" function works
         # for manual testing, but not tests with many simulated "users".

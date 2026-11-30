@@ -1,13 +1,13 @@
-"""Configure experiments against the team's simulator and telemetry interfaces."""
+"""Run a configurable Track C congestion-control experiment."""
 
 import argparse
 import json
 import math
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from src.algorithm import AIMDController, RenoController
+from src.algorithm import AIMDController, CongestionController, RenoController
 from src.integration import IntegrationPendingError, Simulation, load_module_api
 
 
@@ -61,10 +61,32 @@ def _delay(value: str) -> float:
     return result
 
 
+def create_controller_factory(
+    controller_type: type[CongestionController],
+    initial_rtt: float,
+    mss: int,
+) -> Callable[[], CongestionController]:
+    """Create independent controllers that implement the Track C interface."""
+    if not isinstance(controller_type, type) or not issubclass(
+        controller_type, CongestionController
+    ):
+        raise ValueError("controller_type must implement CongestionController")
+
+    def controller_factory() -> CongestionController:
+        return controller_type(initial_rtt=initial_rtt, mss=mss)
+
+    return controller_factory
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    """Validate arguments and delegate packet and metric work to teammate APIs."""
+    """Validate arguments and run a congestion-control experiment."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--flows", type=_positive_int, default=5)
+    parser.add_argument(
+        "--flows",
+        type=_positive_int,
+        default=5,
+        help="Number of independently controlled flows",
+    )
     parser.add_argument(
         "--duration", type=_positive_float, default=60, help="Simulated seconds"
     )
@@ -76,7 +98,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--algorithm", choices=("aimd", "reno"), default="aimd")
     parser.add_argument("--output", type=Path, default=Path("results"))
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--packet-size", type=_positive_int, default=1500)
+    parser.add_argument(
+        "--packet-size",
+        type=_positive_int,
+        default=1500,
+        help="Packet payload size in bytes",
+    )
     parser.add_argument(
         "--start-times", help="Comma-separated start times, one per flow"
     )
@@ -101,13 +128,17 @@ def main(argv: Sequence[str] | None = None) -> int:
                 raise ValueError("start times must be finite and nonnegative")
         api = load_module_api()
         link = api.link(args.bandwidth, args.delay, args.buffer, args.ecn_threshold)
-        controller_type = AIMDController if args.algorithm == "aimd" else RenoController
+        controller_type: type[CongestionController]
+        controller_type = (
+            AIMDController if args.algorithm == "aimd" else RenoController
+        )
 
-        def controller_factory():
-            return controller_type(
-                initial_rtt=2 * args.delay + 8 * args.packet_size / args.bandwidth,
-                mss=args.packet_size,
-            )
+        controller_factory = create_controller_factory(
+            controller_type,
+            initial_rtt=2 * args.delay
+            + 8 * args.packet_size / args.bandwidth,
+            mss=args.packet_size,
+        )
 
         traffic = api.traffic_generator(
             args.flows,
@@ -126,6 +157,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         recorder = simulation.run(args.duration)
         metadata = {
             "algorithm": args.algorithm,
+            "flows": args.flows,
             "seed": args.seed,
             "bandwidth_bits_per_second": args.bandwidth,
             "propagation_delay_seconds": args.delay,

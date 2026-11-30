@@ -32,11 +32,37 @@ python -m src.simulator \
 Switch `--algorithm aimd` to `--algorithm reno` for TCP Reno.
 Results are written to `results/run1/run.csv` and `results/run1/run.json`.
 
+**Run a fixed-rate host probe sender**
+
+A host INI may contain an optional scriptable sender section:
+
+```ini
+[fixed_sender]
+destination = 5
+rate = 50
+duration = 10
+count = 500
+output = fixed-rate.csv
+```
+
+The sender stops when the configured duration or packet count is reached,
+whichever comes first. It exports one row per probe with a unique payload ID,
+destination, Unix and monotonic send times, reply status, RTT in seconds, and
+completion times. Timeouts and send failures are recorded as rows with an empty
+RTT and an explicit status.
+The same values can be supplied or overridden from the command line:
+
+```bash
+python -m src.simulator.host_cli --config "src/simulator/host configurations/hostA.ini" \
+  --destination 5 --rate 50 --duration 10 --output results/fixed-rate.csv
+```
+
+An output path may instead be set as `fixed_sender.output` in the INI file.
+
 **Run all tests:**
 
 ```bash
 pytest tests/ -q
-# Expected: 129 passed in ~60s
 ```
 
 **Lint:**

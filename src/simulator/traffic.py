@@ -49,10 +49,19 @@ class TrafficGenerator:
         """Validate parameters and create one Flow per requested flow."""
         if not isinstance(n_flows, int) or isinstance(n_flows, bool) or n_flows < 1:
             raise ValueError("n_flows must be a positive integer")
-        if not isinstance(packet_bytes, int) or isinstance(packet_bytes, bool) or packet_bytes < 1:
+        if (
+            not isinstance(packet_bytes, int)
+            or isinstance(packet_bytes, bool)
+            or packet_bytes < 1
+        ):
             raise ValueError("packet_bytes must be a positive integer")
-        if not math.isfinite(background_bytes_per_second) or background_bytes_per_second < 0:
-            raise ValueError("background_bytes_per_second must be finite and non-negative")
+        if (
+            not math.isfinite(background_bytes_per_second)
+            or background_bytes_per_second < 0
+        ):
+            raise ValueError(
+                "background_bytes_per_second must be finite and non-negative"
+            )
 
         if start_times is None:
             start_times = [0.0] * n_flows

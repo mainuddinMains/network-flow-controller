@@ -24,7 +24,11 @@ class Link:
             raise ValueError("bandwidth must be finite and positive")
         if not math.isfinite(propagation_delay) or propagation_delay <= 0:
             raise ValueError("propagation_delay must be finite and positive")
-        if not isinstance(buffer_size, int) or isinstance(buffer_size, bool) or buffer_size < 1:
+        if (
+            not isinstance(buffer_size, int)
+            or isinstance(buffer_size, bool)
+            or buffer_size < 1
+        ):
             raise ValueError("buffer_size must be a positive integer")
         if not math.isfinite(ecn_threshold) or not 0.0 <= ecn_threshold <= 1.0:
             raise ValueError("ecn_threshold must be between 0 and 1")

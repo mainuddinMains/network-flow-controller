@@ -4,7 +4,9 @@ import logging
 import socket
 import struct
 import time
+from pathlib import Path
 
+from src.simulator.host_builder import build_host_from_ini
 from src.simulator.router import HEADER_FORMAT, Router
 from src.simulator.router_builder import build_router_from_ini
 
@@ -166,3 +168,64 @@ def test_fast_and_slow_sends_respect_capacity():
 
     messages = [record.getMessage() for record in capture.records]
     assert any("event=overload_drop" in message for message in messages)
+
+
+def test_fixed_rate_sender_exercises_router_bottleneck(tmp_path):
+    """Verify issue 73 probes overload and clear the configured B-to-D link."""
+    root = Path(__file__).resolve().parents[1]
+    simulator_dir = root / "src" / "simulator"
+    router_config_dir = simulator_dir / "router configurations"
+    host_config_dir = simulator_dir / "host configurations"
+
+    router_b_source = router_config_dir / "routerB.ini"
+    router_b_config = tmp_path / "routerB.ini"
+    router_b_config.write_text(
+        router_b_source.read_text(encoding="utf-8").rstrip()
+        + "\n\n[bottleneck]\n"
+        + "next_hop = 4\n"
+        + "capacity_packets_per_second = 10\n",
+        encoding="utf-8",
+    )
+    routers = [
+        build_router_from_ini(
+            router_b_config
+            if name == "B"
+            else router_config_dir / f"router{name}.ini"
+        )
+        for name in "ABCD"
+    ]
+    router_b = routers[1]
+    host_a = build_host_from_ini(host_config_dir / "hostA.ini")
+    slow_host_a = None
+    host_b = build_host_from_ini(host_config_dir / "hostB.ini")
+
+    try:
+        for router in routers:
+            router.start()
+        host_b.start()
+
+        fast_results = host_a.run_fixed_rate(
+            destination=5,
+            rate=40,
+            count=20,
+        )
+        assert router_b.overload_drops > 0
+        assert any(result.status == "success" for result in fast_results)
+        assert any(result.status == "timeout" for result in fast_results)
+
+        overloads_after_fast_run = router_b.overload_drops
+        slow_host_a = build_host_from_ini(host_config_dir / "hostA.ini")
+        slow_results = slow_host_a.run_fixed_rate(
+            destination=5,
+            rate=5,
+            count=4,
+        )
+        assert all(result.status == "success" for result in slow_results)
+        assert router_b.overload_drops == overloads_after_fast_run
+    finally:
+        host_a.shutdown()
+        if slow_host_a is not None:
+            slow_host_a.shutdown()
+        host_b.shutdown()
+        for router in routers:
+            router.shutdown()

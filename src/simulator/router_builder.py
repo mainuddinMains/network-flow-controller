@@ -60,6 +60,30 @@ def build_router_from_ini(file_path: Path) -> Router:
     raw_seed = reader["loss"].get("seed")
     seed = int(raw_seed) if raw_seed else None
 
+    outbound_capacity: dict[int, float] = {}
+    if reader.has_section("bottleneck"):
+        bottleneck = reader["bottleneck"]
+        raw_next_hop = bottleneck.get("next_hop")
+        raw_capacity = (
+            bottleneck.get("capacity_packets_per_second")
+            or bottleneck.get("packets_per_second")
+            or bottleneck.get("capacity")
+        )
+        if raw_next_hop is not None or raw_capacity is not None:
+            if raw_next_hop is None or raw_capacity is None:
+                raise ValueError(
+                    "bottleneck.next_hop and bottleneck capacity are required together"
+                )
+            next_hop = int(raw_next_hop)
+            capacity = float(raw_capacity)
+            if next_hop not in neighbor_list:
+                raise ValueError(
+                    "bottleneck.next_hop must be one of routing.neighbors"
+                )
+            if capacity <= 0:
+                raise ValueError("bottleneck capacity must be positive")
+            outbound_capacity[next_hop] = capacity
+
     return Router(
         IP_ADDRESS=reader["metadata"]["HOST"],
         PORT=int(reader["metadata"]["PORT"]),
@@ -72,4 +96,5 @@ def build_router_from_ini(file_path: Path) -> Router:
         loss=float(reader["loss"]["loss_chance"]),
         link_loss=link_loss,
         seed=seed,
+        outbound_capacity=outbound_capacity,
     )

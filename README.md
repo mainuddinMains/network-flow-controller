@@ -32,6 +32,20 @@ python -m src.simulator \
 Switch `--algorithm aimd` to `--algorithm reno` for TCP Reno.
 Results are written to `results/run1/run.csv` and `results/run1/run.json`.
 
+**Enable an optional router outbound bottleneck**
+
+Router configs may define a no-wait link bottleneck for one next hop:
+
+```ini
+[bottleneck]
+next_hop = 4
+capacity_packets_per_second = 100
+```
+
+The setting is disabled unless the `[bottleneck]` section is present. Packets
+arriving while the selected link is busy are logged as `event=overload_drop`;
+they are counted separately from random loss and queue-overflow drops.
+
 **Run a fixed-rate host probe sender**
 
 A host INI may contain an optional scriptable sender section:

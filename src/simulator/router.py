@@ -3,6 +3,7 @@
 import heapq
 import itertools
 import logging
+import math
 import queue
 import random
 import socket
@@ -76,6 +77,9 @@ class Router:
         inbound_queue_size: int = DEFAULT_INBOUND_QUEUE_SIZE,
         link_loss: dict | None = None,
         seed: int | None = None,
+        capacity: float | None = None,
+        capacity_next_hop: int | None = None,
+        outbound_capacity: dict[int, float] | None = None,
     ):
         """
         :param IP_ADDRESS: Real IP address the router's socket binds to.
@@ -94,6 +98,10 @@ class Router:
             When omitted, a seed is generated and recorded so the run can be
             reproduced; the seed in use is always logged and kept on
             ``self.seed``.
+        :param capacity: Optional packets-per-second transmission capacity.
+        :param capacity_next_hop: Neighbor controlled by ``capacity``.
+        :param outbound_capacity: Optional packets-per-second capacity per
+            neighbor. Each entry enables a no-wait bottleneck on that link.
         """
 
         # Meta configuration used by the real-world socket infrastructure.
@@ -125,6 +133,24 @@ class Router:
         self.forwarding_table = forwarding_table.copy()
         # Maps neighbor -> delay (s).
         self.delays = delays.copy()
+
+        configured_capacity = dict(outbound_capacity or {})
+        if capacity is not None:
+            if not math.isfinite(capacity) or capacity <= 0:
+                raise ValueError("capacity must be finite and positive")
+            if capacity_next_hop is not None:
+                configured_capacity[int(capacity_next_hop)] = float(capacity)
+            else:
+                configured_capacity.update(
+                    {neighbor: float(capacity) for neighbor in neighbors}
+                )
+        for packets_per_second in configured_capacity.values():
+            if not math.isfinite(packets_per_second) or packets_per_second <= 0:
+                raise ValueError("capacity must be finite and positive")
+        self.outbound_capacity = {
+            int(neighbor): float(packets_per_second)
+            for neighbor, packets_per_second in configured_capacity.items()
+        }
 
         if inbound_queue_size < 1:
             raise ValueError("inbound_queue_size must be at least 1")
@@ -164,6 +190,7 @@ class Router:
         self._delay_heap: list = []
         self._delay_cond = threading.Condition()
         self._delay_seq = itertools.count()
+        self._transmission_busy_until: dict[int, float] = {}
 
         self.overflow_drops = 0
         self.malformed_drops = 0
@@ -172,6 +199,7 @@ class Router:
         # Injected random-loss drops, kept separate from the drop counters
         # above so experiments can tell configured loss from other causes.
         self.loss_drops = 0
+        self.overload_drops = 0
         # Packets that were scheduled with a positive link delay.
         self.delayed_sends = 0
 
@@ -188,6 +216,7 @@ class Router:
             inbound_queue_size=inbound_queue_size,
             loss_chance=self.loss_chance,
             link_loss=self.link_loss,
+            outbound_capacity=self.outbound_capacity,
             seed=self.seed,
         )
 
@@ -389,6 +418,28 @@ class Router:
             return
 
         delay = max(0.0, float(self.delays.get(forward, 0.0)))
+        packets_per_second = self.outbound_capacity.get(forward)
+        if packets_per_second is not None:
+            with self._send_lock:
+                now = time.monotonic()
+                busy_until = self._transmission_busy_until.get(forward, 0.0)
+                if now < busy_until:
+                    self.overload_drops += 1
+                    self._log_event(
+                        "overload_drop",
+                        _level=logging.WARNING,
+                        reason="overload",
+                        next_hop=forward,
+                        delay_s=delay,
+                        capacity_pps=packets_per_second,
+                        overload_drops=self.overload_drops,
+                        **packet,
+                    )
+                    return
+                self._transmission_busy_until[forward] = (
+                    now + 1.0 / packets_per_second
+                )
+
         # Simulated random loss, drawn from this router's seeded generator.
         # A 0.0 chance can never drop because random() < 0.0 is never true.
         loss_chance = self._link_loss_chance(forward)

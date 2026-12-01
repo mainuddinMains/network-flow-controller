@@ -16,11 +16,16 @@ def _parse_float_list(value: str) -> list[float]:
     return [float(part) for part in value.split() if part]
 
 
-def build_router_from_ini(file_path: Path) -> Router:
+def build_router_from_ini(
+    file_path: Path,
+    *,
+    capacity_overrides_bits_per_second: dict[int, float] | None = None,
+) -> Router:
     """Load router settings from ``file_path`` and return a configured Router.
 
     Delay values in the INI ``routing.delays`` field are milliseconds and are
-    converted to seconds for ``Router``.
+    converted to seconds for ``Router``. Capacity overrides replace the
+    configured bit-rate value for matching next hops.
     """
     print()
 
@@ -61,28 +66,55 @@ def build_router_from_ini(file_path: Path) -> Router:
     seed = int(raw_seed) if raw_seed else None
 
     outbound_capacity: dict[int, float] = {}
+    outbound_capacity_bits_per_second: dict[int, float] = {}
     if reader.has_section("bottleneck"):
         bottleneck = reader["bottleneck"]
         raw_next_hop = bottleneck.get("next_hop")
-        raw_capacity = (
+        raw_capacity_pps = (
             bottleneck.get("capacity_packets_per_second")
             or bottleneck.get("packets_per_second")
             or bottleneck.get("capacity")
         )
-        if raw_next_hop is not None or raw_capacity is not None:
-            if raw_next_hop is None or raw_capacity is None:
+        raw_capacity_bps = bottleneck.get("capacity_bits_per_second")
+        if raw_capacity_pps is not None and raw_capacity_bps is not None:
+            raise ValueError(
+                "configure either capacity_packets_per_second or "
+                "capacity_bits_per_second, not both"
+            )
+        if (
+            raw_next_hop is not None
+            or raw_capacity_pps is not None
+            or raw_capacity_bps is not None
+        ):
+            if raw_next_hop is None or (
+                raw_capacity_pps is None and raw_capacity_bps is None
+            ):
                 raise ValueError(
                     "bottleneck.next_hop and bottleneck capacity are required together"
                 )
             next_hop = int(raw_next_hop)
-            capacity = float(raw_capacity)
             if next_hop not in neighbor_list:
                 raise ValueError(
                     "bottleneck.next_hop must be one of routing.neighbors"
                 )
-            if capacity <= 0:
-                raise ValueError("bottleneck capacity must be positive")
-            outbound_capacity[next_hop] = capacity
+            if raw_capacity_bps is not None:
+                capacity_bps = float(raw_capacity_bps)
+                if capacity_bps <= 0:
+                    raise ValueError("bottleneck capacity must be positive")
+                outbound_capacity_bits_per_second[next_hop] = capacity_bps
+            else:
+                capacity_pps = float(raw_capacity_pps)
+                if capacity_pps <= 0:
+                    raise ValueError("bottleneck capacity must be positive")
+                outbound_capacity[next_hop] = capacity_pps
+    for next_hop, capacity_bps in (
+        capacity_overrides_bits_per_second or {}
+    ).items():
+        if next_hop not in neighbor_list:
+            raise ValueError(
+                "capacity override next hops must be configured neighbors"
+            )
+        outbound_capacity_bits_per_second[next_hop] = capacity_bps
 
     return Router(
         IP_ADDRESS=reader["metadata"]["HOST"],
@@ -97,4 +129,5 @@ def build_router_from_ini(file_path: Path) -> Router:
         link_loss=link_loss,
         seed=seed,
         outbound_capacity=outbound_capacity,
+        outbound_capacity_bits_per_second=outbound_capacity_bits_per_second,
     )

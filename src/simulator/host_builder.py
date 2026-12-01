@@ -15,12 +15,14 @@ def build_host_from_ini(
     fixed_duration: float | None = None,
     fixed_count: int | None = None,
     fixed_output: str | Path | None = None,
+    fixed_packet_size: int | None = None,
 ) -> Host:
     """Load host settings from ``file_path`` and return a configured Host.
 
     Optional ``host.probe_timeout`` (seconds) overrides the default probe
     response timeout when present. Fixed-sender arguments override values in
-    the optional ``fixed_sender`` INI section.
+    the optional ``fixed_sender`` INI section. ``fixed_sender.packet_size_bytes``
+    sets an exact serialized datagram size, including the protocol header.
     """
     reader = configparser.ConfigParser()
     if not reader.read(file_path):
@@ -42,10 +44,18 @@ def build_host_from_ini(
             fixed_count = int(sender["count"])
         if fixed_output is None:
             fixed_output = sender.get("output")
+        if fixed_packet_size is None and sender.get("packet_size_bytes"):
+            fixed_packet_size = int(sender["packet_size_bytes"])
 
     fixed_configured = any(
         value is not None
-        for value in (fixed_destination, fixed_rate, fixed_duration, fixed_count)
+        for value in (
+            fixed_destination,
+            fixed_rate,
+            fixed_duration,
+            fixed_count,
+            fixed_packet_size,
+        )
     )
     if fixed_configured:
         if fixed_destination is None or fixed_rate is None:
@@ -78,4 +88,5 @@ def build_host_from_ini(
         fixed_duration=fixed_duration,
         fixed_count=fixed_count,
         fixed_output=fixed_output,
+        fixed_packet_size=fixed_packet_size,
     )

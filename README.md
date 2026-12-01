@@ -39,12 +39,18 @@ Router configs may define a no-wait link bottleneck for one next hop:
 ```ini
 [bottleneck]
 next_hop = 4
-capacity_packets_per_second = 100
+capacity_bits_per_second = 800000
 ```
 
-The setting is disabled unless the `[bottleneck]` section is present. Packets
-arriving while the selected link is busy are logged as `event=overload_drop`;
-they are counted separately from random loss and queue-overflow drops.
+The setting is disabled unless the `[bottleneck]` section is present. The
+capacity is the outbound link rate in bits per second. An accepted datagram
+occupies the link for `datagram_bytes * 8 / capacity_bits_per_second` seconds;
+its configured propagation delay starts after serialization completes.
+Packets arriving while serialization is in progress are logged as
+`event=overload_drop` and discarded without waiting in a queue. The older
+`capacity_packets_per_second` setting remains supported for compatibility.
+Overload drops are counted separately from random loss and queue-overflow
+drops.
 
 **Run a fixed-rate host probe sender**
 
@@ -56,6 +62,7 @@ destination = 5
 rate = 50
 duration = 10
 count = 500
+packet_size_bytes = 1000
 output = fixed-rate.csv
 ```
 
@@ -63,15 +70,83 @@ The sender stops when the configured duration or packet count is reached,
 whichever comes first. It exports one row per probe with a unique payload ID,
 destination, Unix and monotonic send times, reply status, RTT in seconds, and
 completion times. Timeouts and send failures are recorded as rows with an empty
-RTT and an explicit status.
+RTT and an explicit status. `packet_size_bytes` optionally sets the exact
+serialized datagram size, including the protocol header; payloads are padded
+while retaining unique probe IDs.
 The same values can be supplied or overridden from the command line:
 
 ```bash
 python -m src.simulator.host_cli --config "src/simulator/host configurations/hostA.ini" \
-  --destination 5 --rate 50 --duration 10 --output results/fixed-rate.csv
+  --destination 5 --rate 50 --duration 10 --packet-size 1000 \
+  --output results/fixed-rate.csv
 ```
 
 An output path may instead be set as `fixed_sender.output` in the INI file.
+
+**Run an adaptive AIMD host probe sender**
+
+Use `--mode aimd` to adjust the sending rate from probe replies and timeouts.
+The default policy starts at 20 packets/s, increases by 5 packets/s after a
+clean one-second interval, halves the rate after an interval with timeouts,
+and clamps the rate to 5–150 packets/s. It stops sending after three
+timeout-bearing control intervals without successful feedback; empty intervals
+do not reset this silence count. Probe outcomes and rate samples are saved to
+separate CSV files. The response-drain period is the configured probe timeout
+plus 250 ms (1.25 seconds with the default one-second timeout).
+
+```bash
+python -m src.simulator.host_cli \
+  --config "src/simulator/host configurations/hostA.ini" \
+  --mode aimd --destination 5 --duration 60 --rate 20 \
+  --packet-size 1000 \
+  --output results/aimd-probes.csv \
+  --rate-output results/aimd-rate.csv
+```
+
+The same settings can be placed in an `[aimd_sender]` section in the host INI.
+CLI values override config values:
+
+```ini
+[aimd_sender]
+destination = 5
+duration = 60
+initial_rate = 20
+packet_size_bytes = 1000
+min_rate = 5
+max_rate = 150
+additive_increase = 5
+control_interval = 1
+probe_timeout = 1
+max_silent_intervals = 3
+output = results/aimd-probes.csv
+rate_output = results/aimd-rate.csv
+```
+
+**Run the repeated Track C comparison**
+
+For the sender logic, AIMD feedback rules, metric definitions, and completed
+results, see [the detailed congestion-control explanation](docs/congestion-control-explanation.md).
+
+Run the fixed-rate and AIMD modes separately on the configured Host A–router–
+Host B path. The default experiment uses 1,000-byte datagrams, an 800 kbps
+Router B-to-D bottleneck, a 120 packets/s fixed sender, and an AIMD sender
+starting at 20 packets/s. It runs each mode three times for 60 seconds with
+injected random loss disabled. The comparison runner verifies these topology
+conditions before starting and drains probe responses after each sending run.
+
+```bash
+python -m src.simulator.track_c_experiment --output results/track-c
+```
+
+The output contains per-run probe CSVs, a summary with delivery ratio,
+unique-payload goodput, and overload-drop counts, a combined rate/overload
+time-series, and a plot. The time series includes observed packet rates and
+configured target rates. Goodput is measured over the configured sending
+duration; the response-drain period is excluded. Compare throughput against
+loss rather than expecting AIMD to outperform fixed-rate sending on every
+metric: the fixed sender may deliver more data while also causing more drops.
+The no-waiting-buffer bottleneck and scheduled sender pacing are simplifications
+that can reduce link utilization.
 
 **Run all tests:**
 

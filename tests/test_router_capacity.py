@@ -31,7 +31,7 @@ def _free_udp_port() -> int:
     return port
 
 
-def _pack_datagram(identifier: int) -> bytes:
+def _pack_datagram(identifier: int, payload: bytes = b"x") -> bytes:
     """Build a valid datagram for a bottleneck test."""
     header = struct.pack(
         HEADER_FORMAT,
@@ -42,7 +42,7 @@ def _pack_datagram(identifier: int) -> bytes:
         0,
         5,
     )
-    return header + b"x"
+    return header + payload
 
 
 def _recv_identifier(peer: socket.socket, timeout: float) -> int | None:
@@ -98,6 +98,42 @@ capacity_packets_per_second = 25
     router = build_router_from_ini(config)
     try:
         assert router.outbound_capacity == {4: 25.0}
+    finally:
+        router.shutdown()
+
+
+def test_builder_loads_optional_bit_rate_bottleneck(tmp_path):
+    """Load a bit-rate bottleneck for one outbound neighbor."""
+    config = tmp_path / "router-bps.ini"
+    config.write_text(
+        """
+[metadata]
+HOST = 127.0.0.1
+PORT = 61001
+
+[host]
+virtual_address = 2
+bandwidth = 1000
+buffer_size = 500
+
+[routing]
+neighbors = 4
+destinations = 5
+local_forwarding = 4
+delays = 10
+
+[loss]
+loss_chance = 0
+
+[bottleneck]
+next_hop = 4
+capacity_bits_per_second = 800000
+""".strip()
+    )
+
+    router = build_router_from_ini(config)
+    try:
+        assert router.outbound_capacity_bits_per_second == {4: 800000.0}
     finally:
         router.shutdown()
 
@@ -170,6 +206,52 @@ def test_fast_and_slow_sends_respect_capacity():
     assert any("event=overload_drop" in message for message in messages)
 
 
+def test_bit_rate_capacity_serializes_before_propagation():
+    """Busy bit-rate links drop arrivals and delay delivery until serialization."""
+    router_port = _free_udp_port()
+    peer_port = _free_udp_port()
+    peer = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    peer.bind(("127.0.0.1", peer_port))
+
+    datagram = _pack_datagram(1, b"x" * 92)
+    router = Router(
+        IP_ADDRESS="127.0.0.1",
+        PORT=router_port,
+        virtual_address=1,
+        bandwidth=1000,
+        buffer_size=65535,
+        neighbors=[2],
+        forwarding_table={5: 2},
+        delays={2: 0.05},
+        loss=0.0,
+        seed=1,
+        outbound_capacity_bits_per_second={2: len(datagram) * 8 / 0.1},
+    )
+    router.address_to_real_dest_map = {2: ("127.0.0.1", peer_port)}
+    router.start()
+    client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        started = time.monotonic()
+        client.sendto(datagram, ("127.0.0.1", router_port))
+        client.sendto(
+            _pack_datagram(2, b"x" * 92),
+            ("127.0.0.1", router_port),
+        )
+
+        assert _wait_until(lambda: router.overload_drops == 1)
+        assert _recv_identifier(peer, 0.08) is None
+        assert _recv_identifier(peer, 0.5) == 1
+        assert time.monotonic() - started >= 0.12
+
+        client.sendto(_pack_datagram(3, b"x" * 92), ("127.0.0.1", router_port))
+        assert _recv_identifier(peer, 0.5) == 3
+        assert router.overload_drops == 1
+    finally:
+        client.close()
+        router.shutdown()
+        peer.close()
+
+
 def test_fixed_rate_sender_exercises_router_bottleneck(tmp_path):
     """Verify issue 73 probes overload and clear the configured B-to-D link."""
     root = Path(__file__).resolve().parents[1]
@@ -183,7 +265,7 @@ def test_fixed_rate_sender_exercises_router_bottleneck(tmp_path):
         router_b_source.read_text(encoding="utf-8").rstrip()
         + "\n\n[bottleneck]\n"
         + "next_hop = 4\n"
-        + "capacity_packets_per_second = 10\n",
+        + "capacity_bits_per_second = 8000\n",
         encoding="utf-8",
     )
     routers = [

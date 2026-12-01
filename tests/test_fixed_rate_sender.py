@@ -4,6 +4,7 @@ import csv
 import socket
 import struct
 import threading
+import time
 
 import pytest
 
@@ -61,6 +62,7 @@ def test_fixed_rate_sender_matches_replies_and_writes_csv(tmp_path):
                 "rate": 20,
                 "count": 4,
                 "output": output,
+                "packet_size_bytes": 100,
             },
         )
         sender.start()
@@ -73,6 +75,7 @@ def test_fixed_rate_sender_matches_replies_and_writes_csv(tmp_path):
             identifier = header[3]
             payload = data[struct.calcsize(HEADER_FORMAT):]
             assert payload.startswith(b"probe-")
+            assert len(data) == 100
             seen.add(identifier)
             payloads.add(payload)
             peer.sendto(
@@ -98,6 +101,7 @@ def test_fixed_rate_sender_matches_replies_and_writes_csv(tmp_path):
     assert len(rows) == 4
     assert all(row["reply_received"] == "True" for row in rows)
     assert len({row["payload"] for row in rows}) == 4
+    assert all(len(row["payload"].encode("utf-8")) == 100 - 9 for row in rows)
     assert all(
         float(row["sent_at_unix_seconds"]) > 1_700_000_000 for row in rows
     )
@@ -128,6 +132,7 @@ destination = 20
 rate = 50
 duration = 2
 count = 100
+packet_size_bytes = 100
 output = fixed.csv
 """.strip()
     )
@@ -138,6 +143,7 @@ output = fixed.csv
         assert host.fixed_rate == 50
         assert host.fixed_duration == 2
         assert host.fixed_count == 100
+        assert host.fixed_packet_size == 100
         assert host.fixed_output == "fixed.csv"
     finally:
         host.shutdown()
@@ -271,3 +277,32 @@ def test_fixed_sender_records_send_failures_in_csv(tmp_path):
     assert all(row["status"] == "send_failed" for row in rows)
     assert all(row["reply_received"] == "False" for row in rows)
     assert len({row["payload"] for row in rows}) == 2
+
+
+def test_fixed_sender_does_not_catch_up_after_a_delayed_send():
+    """Keep the configured interval after one send takes unusually long."""
+    host = Host(
+        IP_ADDRESS="127.0.0.1",
+        PORT=_free_udp_port(),
+        virtual_address=10,
+        entry_router_address=1,
+        probe_timeout=0.05,
+    )
+    send_times = []
+
+    def delayed_send(datagram, destination):
+        assert datagram
+        assert destination
+        send_times.append(time.monotonic())
+        if len(send_times) == 1:
+            time.sleep(0.25)
+
+    host._send_datagram = delayed_send
+    try:
+        results = host.run_fixed_rate(20, 10, count=3)
+    finally:
+        host.shutdown()
+
+    assert len(results) == 3
+    assert len(send_times) == 3
+    assert send_times[2] - send_times[1] >= 0.075

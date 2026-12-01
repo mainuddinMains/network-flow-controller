@@ -80,6 +80,7 @@ class Router:
         capacity: float | None = None,
         capacity_next_hop: int | None = None,
         outbound_capacity: dict[int, float] | None = None,
+        outbound_capacity_bits_per_second: dict[int, float] | None = None,
     ):
         """
         :param IP_ADDRESS: Real IP address the router's socket binds to.
@@ -102,6 +103,10 @@ class Router:
         :param capacity_next_hop: Neighbor controlled by ``capacity``.
         :param outbound_capacity: Optional packets-per-second capacity per
             neighbor. Each entry enables a no-wait bottleneck on that link.
+        :param outbound_capacity_bits_per_second: Optional serialized
+            datagram capacity in bits per second per neighbor. Accepted
+            datagrams occupy the link for their serialized length divided by
+            this rate, before the configured propagation delay.
         """
 
         # Meta configuration used by the real-world socket infrastructure.
@@ -151,6 +156,19 @@ class Router:
             int(neighbor): float(packets_per_second)
             for neighbor, packets_per_second in configured_capacity.items()
         }
+        configured_capacity_bps = dict(outbound_capacity_bits_per_second or {})
+        for bits_per_second in configured_capacity_bps.values():
+            if not math.isfinite(bits_per_second) or bits_per_second <= 0:
+                raise ValueError("capacity_bits_per_second must be finite and positive")
+        self.outbound_capacity_bits_per_second = {
+            int(neighbor): float(bits_per_second)
+            for neighbor, bits_per_second in configured_capacity_bps.items()
+        }
+        if set(self.outbound_capacity) & set(self.outbound_capacity_bits_per_second):
+            raise ValueError(
+                "a next hop cannot have both packets-per-second and "
+                "bits-per-second capacity"
+            )
 
         if inbound_queue_size < 1:
             raise ValueError("inbound_queue_size must be at least 1")
@@ -217,6 +235,9 @@ class Router:
             loss_chance=self.loss_chance,
             link_loss=self.link_loss,
             outbound_capacity=self.outbound_capacity,
+            outbound_capacity_bits_per_second=(
+                self.outbound_capacity_bits_per_second
+            ),
             seed=self.seed,
         )
 
@@ -318,7 +339,7 @@ class Router:
         return self.link_loss.get(forward, self.loss_chance)
 
     def _schedule_send(self, datagram, end_destination) -> None:
-        """Schedule ``datagram`` for delivery after the next hop's link delay.
+        """Schedule ``datagram`` after serialization and propagation delays.
 
         Runs on the forwarder thread and never sleeps: the datagram is
         placed on the delayed-delivery heap and the scheduler thread
@@ -358,13 +379,42 @@ class Router:
             return
 
         delay = max(0.0, float(self.delays.get(forward, 0.0)))
-        due = time.monotonic() + delay
+        now = time.monotonic()
+        due = now + delay
+        bits_per_second = self.outbound_capacity_bits_per_second.get(forward)
+        if bits_per_second is not None:
+            packet_bits = len(datagram) * 8
+            serialization_s = packet_bits / bits_per_second
+            with self._send_lock:
+                now = time.monotonic()
+                busy_until = self._transmission_busy_until.get(forward, 0.0)
+                if now < busy_until:
+                    self.overload_drops += 1
+                    self._log_event(
+                        "overload_drop",
+                        _level=logging.WARNING,
+                        reason="overload",
+                        next_hop=forward,
+                        delay_s=delay,
+                        capacity_bits_per_second=bits_per_second,
+                        packet_bits=packet_bits,
+                        overload_drops=self.overload_drops,
+                        **packet,
+                    )
+                    return
+                busy_until = now + serialization_s
+                self._transmission_busy_until[forward] = busy_until
+                due = busy_until + delay
+
         if delay > 0:
             self.delayed_sends += 1
             self._log_event(
                 "delay",
                 next_hop=forward,
                 delay_s=delay,
+                serialization_s=(
+                    serialization_s if bits_per_second is not None else 0.0
+                ),
                 delayed_sends=self.delayed_sends,
                 **packet,
             )
@@ -379,9 +429,10 @@ class Router:
     def _send_datagram(self, datagram, header):
         """Apply the loss decision and transmit ``datagram`` to its next hop.
 
-        Runs on the delayed-delivery scheduler thread once the link delay
-        has elapsed. Contains no sleeps. The header carries the decremented
-        TTL so the logged value matches the datagram on the wire.
+        Runs on the delayed-delivery scheduler thread after configured
+        serialization and propagation delays. Contains no sleeps. The header
+        carries the decremented TTL so the logged value matches the datagram
+        on the wire.
         """
         end_destination = header["destination"]
         packet = {
@@ -546,7 +597,7 @@ class Router:
     # Concurrent workers
     # ------------------------------------------------------------------
     def delivery_loop(self) -> None:
-        """Transmit scheduled datagrams once their link delay has elapsed."""
+        """Transmit datagrams after their scheduled delays have elapsed."""
         while True:
             with self._delay_cond:
                 while not self._delay_heap and not self._stop_event.is_set():

@@ -188,6 +188,7 @@ are implemented.
 
 ## Documentation
 
+- [Track C congestion-control demo](docs/congestion-control-demo.md)
 - [Algorithm design](docs/algorithm-design.md)
 - [Integration contract](docs/integration-contract.md)
 - [Progress report](docs/progress-report.md)

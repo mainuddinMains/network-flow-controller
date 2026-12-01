@@ -26,8 +26,9 @@ payload means no additive growth. The baseline exposes congestion avoidance.
 sender. It adds 5 packets/s after a clean control interval, halves once if one
 or more probes timed out during the interval, and clamps the rate to 5–150
 packets/s by default. An interval without a successful reply does not increase
-the rate. The sender stops after three consecutive timeout-only intervals and
-drains outstanding probes for the response timeout plus 250 ms.
+the rate. The sender stops after three timeout-bearing intervals without
+successful feedback; empty intervals do not reset this silence count. It drains
+outstanding probes for the response timeout plus 250 ms.
 
 ## RTT estimates
 

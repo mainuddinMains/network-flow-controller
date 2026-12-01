@@ -1,5 +1,8 @@
 # How Track C Congestion Control Works
 
+For copy-paste commands to demonstrate and stress-test the senders, see
+[the Track C demo guide](congestion-control-demo.md).
+
 ## Elevator pitch
 
 The sender starts by sending a modest number of numbered probes per second.

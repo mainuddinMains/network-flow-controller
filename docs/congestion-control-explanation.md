@@ -3,7 +3,7 @@
 For copy-paste commands to demonstrate and stress-test the senders, see
 [the Track C demo guide](congestion-control-demo.md).
 
-## Elevator pitch
+## Summary
 
 The sender starts by sending a modest number of numbered probes per second.
 Echo replies mean the path is coping, so it cautiously speeds up. Missing

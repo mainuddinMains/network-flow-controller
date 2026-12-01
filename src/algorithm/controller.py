@@ -101,6 +101,62 @@ class AIMDController(CongestionController):
         return self.send_rate
 
 
+class RateAIMDController:
+    """Adjust a packet sending rate from interval-level probe outcomes."""
+
+    def __init__(
+        self,
+        initial_rate_pps: float = 20.0,
+        min_rate_pps: float = 5.0,
+        max_rate_pps: float = 150.0,
+        additive_increase_pps: float = 5.0,
+    ) -> None:
+        """Validate and store the bounded rate-control parameters."""
+        for name, value in (
+            ("initial_rate_pps", initial_rate_pps),
+            ("min_rate_pps", min_rate_pps),
+            ("max_rate_pps", max_rate_pps),
+            ("additive_increase_pps", additive_increase_pps),
+        ):
+            if (
+                not isinstance(value, (int, float))
+                or isinstance(value, bool)
+                or not math.isfinite(value)
+                or value <= 0
+            ):
+                raise ValueError(f"{name} must be finite and positive")
+        if not min_rate_pps <= initial_rate_pps <= max_rate_pps:
+            raise ValueError("initial_rate_pps must be between the rate limits")
+
+        self.rate_pps = float(initial_rate_pps)
+        self.min_rate_pps = float(min_rate_pps)
+        self.max_rate_pps = float(max_rate_pps)
+        self.additive_increase_pps = float(additive_increase_pps)
+
+    def update(self, successful_replies: int, timeouts: int) -> float:
+        """Apply one interval's feedback and return the new packets/second rate.
+
+        Any timeout causes one multiplicative decrease for the interval.
+        Additive increase occurs only when at least one reply succeeded and no
+        timeout occurred. An interval without feedback leaves the rate alone.
+        """
+        for name, value in (
+            ("successful_replies", successful_replies),
+            ("timeouts", timeouts),
+        ):
+            if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+                raise ValueError(f"{name} must be a non-negative integer")
+
+        if timeouts:
+            self.rate_pps = max(self.min_rate_pps, self.rate_pps / 2)
+        elif successful_replies:
+            self.rate_pps = min(
+                self.max_rate_pps,
+                self.rate_pps + self.additive_increase_pps,
+            )
+        return self.rate_pps
+
+
 class RenoController(CongestionController):
     """Add slow start, fast recovery, and timeout response to AIMD.
 

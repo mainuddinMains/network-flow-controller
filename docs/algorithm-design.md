@@ -22,6 +22,13 @@ RTTs, and packet sizes.
 halves the window once per round, with a one-packet floor. No acknowledged
 payload means no additive growth. The baseline exposes congestion avoidance.
 
+`RateAIMDController` is a separate packet-rate policy for the real host probe
+sender. It adds 5 packets/s after a clean control interval, halves once if one
+or more probes timed out during the interval, and clamps the rate to 5–150
+packets/s by default. An interval without a successful reply does not increase
+the rate. The sender stops after three consecutive timeout-only intervals and
+drains outstanding probes for the response timeout plus 250 ms.
+
 ## RTT estimates
 
 The first valid sample R initializes SRTT to R and RTTVAR to R/2. Later samples

@@ -95,6 +95,8 @@ entry = {entry}
                 "0.13",
                 "--count",
                 "10",
+                "--packet-size",
+                "100",
                 "--output",
                 str(output),
             ]
@@ -107,6 +109,10 @@ entry = {entry}
     assert server_errors == []
     assert len(identifiers) == 3
     assert len(set(payloads)) == 3
+    assert all(
+        len(payload) == 100 - struct.calcsize(HEADER_FORMAT)
+        for payload in payloads
+    )
     with output.open(newline="", encoding="utf-8") as file:
         rows = list(csv.DictReader(file))
     assert len(rows) == 3

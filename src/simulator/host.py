@@ -39,6 +39,7 @@ _MIN_SOCKET_TIMEOUT_S = 0.001
 
 # Local datagram that unblocks recvfrom so deadlines can be recomputed.
 _WAKEUP_DATAGRAM = b"\xff\xffPROBE_WAKE"
+_FIXED_PAYLOAD_ID_SIZE = len("probe-" + "0" * 12 + "-" + "0" * 16)
 
 
 @dataclass
@@ -88,6 +89,7 @@ class Host:
         fixed_duration: float | None = None,
         fixed_count: int | None = None,
         fixed_output: str | Path | None = None,
+        fixed_packet_size: int | None = None,
     ):
         """
         :param IP_ADDRESS: Real IP address the host socket binds to.
@@ -100,6 +102,7 @@ class Host:
         :param fixed_duration: Optional fixed sender duration in seconds.
         :param fixed_count: Optional fixed sender packet count.
         :param fixed_output: Optional CSV path for fixed sender records.
+        :param fixed_packet_size: Optional serialized datagram size in bytes.
         """
         if not isinstance(probe_timeout, (int, float)) or isinstance(
             probe_timeout, bool
@@ -109,6 +112,17 @@ class Host:
             raise ValueError("probe_timeout must be finite and positive")
         if probe_timeout == float("inf"):
             raise ValueError("probe_timeout must be finite and positive")
+        if fixed_packet_size is not None and (
+            not isinstance(fixed_packet_size, int)
+            or isinstance(fixed_packet_size, bool)
+            or not HEADER_SIZE + _FIXED_PAYLOAD_ID_SIZE
+            <= fixed_packet_size
+            <= MAX_PACKET_SIZE_B
+        ):
+            raise ValueError(
+                "fixed_packet_size must fit the probe header and ID and be "
+                f"at most {MAX_PACKET_SIZE_B}"
+            )
 
         self.meta_ip = IP_ADDRESS
         self.meta_port = PORT
@@ -119,6 +133,7 @@ class Host:
         self.fixed_duration = fixed_duration
         self.fixed_count = fixed_count
         self.fixed_output = fixed_output
+        self.fixed_packet_size = fixed_packet_size
 
         self.socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.socket.bind((self.meta_ip, self.meta_port))
@@ -588,6 +603,7 @@ class Host:
         duration: float | None = None,
         count: int | None = None,
         output: str | Path | None = None,
+        packet_size_bytes: int | None = None,
     ) -> tuple[ProbeResult, ...]:
         """Send echo probes at a fixed rate until duration or count is reached.
 
@@ -596,8 +612,12 @@ class Host:
         :param duration: Optional maximum sender duration in seconds.
         :param count: Optional maximum number of probes to send.
         :param output: Optional CSV destination for per-probe records.
+        :param packet_size_bytes: Optional serialized datagram size, including
+            the protocol header. Unique probe IDs are padded to this size.
         :returns: Probe results in completion order.
         """
+        if packet_size_bytes is None:
+            packet_size_bytes = self.fixed_packet_size
         if not isinstance(destination, int) or isinstance(destination, bool):
             raise ValueError("destination must be an integer")
         if not 0 <= destination <= 0xFFFF:
@@ -616,6 +636,18 @@ class Host:
                 raise ValueError("count must be a positive integer")
         if duration is None and count is None:
             raise ValueError("duration or count is required")
+        if packet_size_bytes is not None:
+            if (
+                not isinstance(packet_size_bytes, int)
+                or isinstance(packet_size_bytes, bool)
+                or not HEADER_SIZE + _FIXED_PAYLOAD_ID_SIZE
+                <= packet_size_bytes
+                <= MAX_PACKET_SIZE_B
+            ):
+                raise ValueError(
+                    "packet_size_bytes must fit the probe header and ID and be "
+                    f"at most {MAX_PACKET_SIZE_B}"
+                )
 
         was_running = (
             self._listener_thread is not None
@@ -645,7 +677,17 @@ class Host:
                 with self._probe_lock:
                     sequence = self._fixed_sequence
                     self._fixed_sequence += 1
-                payload = f"probe-{self._fixed_run_id}-{sequence}"
+                payload_text = f"probe-{self._fixed_run_id}-{sequence}"
+                payload: str | bytes = payload_text
+                if packet_size_bytes is not None:
+                    payload_text = (
+                        f"probe-{self._fixed_run_id}-{sequence:016x}"
+                    )
+                    payload_bytes = payload_text.encode("ascii")
+                    payload = payload_bytes + b"x" * (
+                        packet_size_bytes - HEADER_SIZE - len(payload_bytes)
+                    )
+                    payload_text = payload.decode("ascii")
                 sent_at = time.monotonic()
                 sent_at_wall = time.time()
                 try:
@@ -662,7 +704,7 @@ class Host:
                         sent_at=sent_at,
                         sent_at_wall=sent_at_wall,
                         completed_at_wall=completed_at_wall,
-                        payload=payload,
+                        payload=payload_text,
                     )
                     with self._probe_lock:
                         self._probe_results.append(failure)
@@ -675,7 +717,7 @@ class Host:
                         error=repr(error),
                     )
                 sent_count += 1
-                next_send += interval
+                next_send = time.monotonic() + interval
 
             deadline = time.monotonic() + self.probe_timeout + 0.1
             while time.monotonic() < deadline:

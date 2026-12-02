@@ -22,6 +22,9 @@ class MetricsRecorder:
         self._series: dict[int, list[Mapping[str, object]]] = {}
         self._history: list[Mapping[str, object]] = []
         self._latest: dict[int, dict[str, object]] = {}
+        # Per-flow cumulative [bytes_acked, first_time, end_time] for the
+        # running fairness column.
+        self._totals: dict[int, list[float]] = {}
 
     @property
     def history(self) -> tuple[Mapping[str, object], ...]:
@@ -35,20 +38,32 @@ class MetricsRecorder:
         feedback: Mapping[str, object],
         *,
         interval: float,
+        queue_depth: float | None = None,
     ) -> None:
         """Append one observation derived from immutable feedback.
+
+        Each row also carries ``fairness``: Jain's index over the cumulative
+        throughput of every flow observed so far, so the final row matches
+        ``summary()["fairness"]``.
 
         :param time: Observation time in seconds.
         :param flow_id: Flow identifier.
         :param feedback: Mapping with ``rtt`` (seconds), ``bytes_acked``,
             ``packets_sent``, and ``packets_dropped``.
         :param interval: Observation interval in seconds; used for throughput.
-        :raises ValueError: if time, interval, or feedback values are invalid.
+        :param queue_depth: Optional bottleneck queue depth in packets at this
+            observation. When given, it is stored as the ``queue_depth`` column.
+        :raises ValueError: if time, interval, queue depth, or feedback values
+            are invalid.
         """
         if not math.isfinite(time):
             raise ValueError("time must be finite")
         if not math.isfinite(interval) or interval <= 0:
             raise ValueError("interval must be finite and positive")
+        if queue_depth is not None and (
+            not math.isfinite(queue_depth) or queue_depth < 0
+        ):
+            raise ValueError("queue_depth must be finite and non-negative")
         missing = [key for key in _REQUIRED_FEEDBACK if key not in feedback]
         if missing:
             raise ValueError(
@@ -78,6 +93,17 @@ class MetricsRecorder:
             "packets_dropped": packets_dropped,
             "interval": interval,
         }
+        if queue_depth is not None:
+            row["queue_depth"] = float(queue_depth)
+        totals = self._totals.setdefault(flow_id, [0.0, time, time])
+        totals[0] += bytes_acked
+        totals[2] = time + interval
+        row["fairness"] = jains_fairness(
+            [
+                total / (end - start) if end > start else 0.0
+                for total, start, end in self._totals.values()
+            ]
+        )
         stored = MappingProxyType(row.copy())
         self._latest[flow_id] = row
         self._series.setdefault(flow_id, []).append(stored)

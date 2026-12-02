@@ -158,7 +158,9 @@ class Scheduler:
                 "ack_advanced": ack_advanced,
             }
 
-            recorder.record(event_time, flow_id, feedback, interval=rtt)
+            recorder.record(
+                event_time, flow_id, feedback, interval=rtt, queue_depth=queue_depth
+            )
             controller.step(feedback)
 
             next_time = event_time + rtt

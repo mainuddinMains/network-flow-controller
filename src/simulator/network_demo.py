@@ -80,7 +80,8 @@ class _HopPrinter(logging.Handler):
         kind, _, address = device.partition("-")
         here = self._label(address)
         packet_type = fields.get("type", "")
-        packet = f"[{_TYPE_LABELS.get(packet_type, packet_type)}]"
+        label = _TYPE_LABELS.get(packet_type, packet_type)
+        packet = f"[packet {fields.get('id', '?')} {label}]"
 
         if record.levelno >= logging.WARNING:
             print(f"  !! {here}: {message}")

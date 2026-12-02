@@ -1,3 +1,32 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "network-flow-controller"
+version = "0.1.0"
+description = "Mini Internet Project, Track C: Congestion Control"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { file = "LICENSE" }
+dependencies = [
+    "matplotlib",
+    "numpy",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+    "pytest-cov",
+    "ruff",
+]
+
+# The code imports itself as ``src.<subpackage>``, so ``src`` is the
+# top-level package rather than a src-layout source root.
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["src", "src.*"]
+
 [tool.ruff]
 target-version = "py310"
 line-length = 88

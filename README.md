@@ -16,7 +16,7 @@ Python 3.10 or newer is required. From the repository root:
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install -e .
+pip install -e ".[dev]"            # use "pip install -e ." to skip pytest/ruff
 ```
 
 ## Reproducible Commands

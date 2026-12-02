@@ -9,6 +9,7 @@ Saint Louis University · Computer Networks
 | Henry Morgan | Network simulator |
 | Adrian Wehlen | Telemetry & evaluation |
 
+
 ## Setup
 
 Python 3.10 or newer is required. From the repository root:
@@ -188,6 +189,12 @@ are implemented.
 
 <img width="5767" height="6522" alt="diagram" src="https://github.com/user-attachments/assets/3e0f0264-9de8-4dc6-a27f-5ecbd8bb19ab" />
 
+## Demo comand
+```text
+cd ~/Documents/network-flow-controller
+source .venv/bin/activate
+python -m src.simulator.network_demo
+```
 
 ## Documentation
 
@@ -195,7 +202,6 @@ are implemented.
 - [Algorithm design](docs/algorithm-design.md)
 - [Integration contract](docs/integration-contract.md)
 - [Progress report](docs/progress-report.md)
-- [Mainuddin's individual statement](docs/individual-statement-mainuddin.md)
 
 ## License
 

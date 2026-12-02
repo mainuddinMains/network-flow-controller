@@ -510,6 +510,28 @@ class Host:
 
             self._send_datagram(echo_datagram, head["source"])
 
+    def send_message(self, destination: int, message: str | bytes) -> int:
+        """Send a plain data message (no reply expected) to ``destination``.
+
+        :param destination: Virtual destination address.
+        :param message: Message payload as text or bytes.
+        :return: The 16-bit message identifier used for the datagram.
+        :raises ValueError: if the destination or message is invalid.
+        :raises OSError: if the UDP send fails.
+        """
+        identifier = self._new_identifier()
+        datagram = self._create_datagram(
+            DEFAULT_TTL,
+            0,
+            0,
+            identifier,
+            self.virtual_address,
+            destination,
+            message,
+        )
+        self._send_datagram(datagram, destination)
+        return identifier
+
     def send_probe(
         self,
         destination: int,
@@ -905,14 +927,7 @@ class Host:
                 continue
 
             try:
-                datagram = self._create_datagram(DEFAULT_TTL,
-                                                 0,
-                                                 0,
-                                                 self._new_identifier(),
-                                                 self.virtual_address,
-                                                 destination,
-                                                 message)
-                self._send_datagram(datagram, destination)
+                self.send_message(destination, message)
             except (OSError, ValueError) as error:
                 self._log_event(
                     "error",

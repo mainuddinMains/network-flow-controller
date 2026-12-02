@@ -5,9 +5,10 @@ Run from the repository root::
     python -m src.simulator.network_demo
 
 This starts every router and host from the INI files in
-``router configurations/`` and ``host configurations/``, sends echo probes
-from Host A to Host B, and prints each hop in plain language. Use ``--raw``
-to print the full structured event log instead.
+``router configurations/`` and ``host configurations/``. Host A sends a
+message to Host B, Host B answers with its own message, and each hop is
+printed in plain language. Use ``--raw`` to print the full structured event
+log instead.
 """
 
 import argparse
@@ -30,6 +31,17 @@ HOST_DIR = _HERE / "host configurations"
 
 _FIELD = re.compile(r"(\w+)=(.*?)(?= \w+=|$)")
 _QUIET_EVENTS = {"init", "start", "shutdown", "delay", "receive"}
+_TYPE_LABELS = {"data": "message", "echo": "echo request", "reply": "echo reply"}
+
+
+def _wait_until(condition, timeout: float = 2.0) -> bool:
+    """Poll ``condition`` until it is true or ``timeout`` seconds pass."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.02)
+    return condition()
 
 
 def _device_names() -> dict[int, str]:
@@ -67,7 +79,9 @@ class _HopPrinter(logging.Handler):
         device = record.name.rsplit(".", 1)[-1]
         kind, _, address = device.partition("-")
         here = self._label(address)
-        packet = f"[packet {fields.get('id', '?')} {fields.get('type', '')}]"
+        packet_type = fields.get("type", "")
+        label = _TYPE_LABELS.get(packet_type, packet_type)
+        packet = f"[packet {fields.get('id', '?')} {label}]"
 
         if record.levelno >= logging.WARNING:
             print(f"  !! {here}: {message}")
@@ -90,10 +104,17 @@ class _HopPrinter(logging.Handler):
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Start all routers and hosts, send probes from Host A to Host B, stop."""
+    """Start all routers and hosts, exchange messages between A and B, stop."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--message", default="hello", help="Probe payload text")
-    parser.add_argument("--count", type=int, default=3, help="Probes to send")
+    parser.add_argument(
+        "--message", default="Hello from Host A", help="Text Host A sends"
+    )
+    parser.add_argument(
+        "--reply", default="Hello from Host B", help="Text Host B sends back"
+    )
+    parser.add_argument(
+        "--count", type=int, default=3, help="Number of message exchanges"
+    )
     parser.add_argument(
         "--raw", action="store_true", help="Print the full structured event log"
     )
@@ -125,11 +146,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             router.start()
         host_b.start()
         host_a.start()
+        completed = 0
         for _ in range(args.count):
-            host_a.send_probe(host_b.virtual_address, args.message)
-            time.sleep(host_a.probe_timeout + 0.2)
-        replied = sum(r.status == "success" for r in host_a.probe_results())
-        print(f"\nDone: {replied} of {args.count} probes got a reply.")
+            seen_b, seen_a = len(host_b.storage), len(host_a.storage)
+            host_a.send_message(host_b.virtual_address, args.message)
+            if not _wait_until(lambda: len(host_b.storage) > seen_b):
+                print("    (Host B did not receive the message)")
+                continue
+            host_b.send_message(host_a.virtual_address, args.reply)
+            if _wait_until(lambda: len(host_a.storage) > seen_a):
+                completed += 1
+            else:
+                print("    (Host A did not receive the reply)")
+        print(f"\nDone: {completed} of {args.count} exchanges completed.")
     finally:
         for device in (host_a, host_b, *routers):
             device.shutdown()

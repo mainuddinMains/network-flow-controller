@@ -248,9 +248,16 @@ python -c "from pathlib import Path; from src.simulator.host_builder import buil
 Each host shows a `>` prompt. These are **not shell commands**; type them at
 the host prompt. The format is `echo <destination address> <message>`:
 
+At Host A's prompt, send a probe to Host B (address 5):
+
 ```text
-echo 5 hello-from-A     # at Host A's prompt: send a probe to Host B (address 5)
-echo 0 hello-from-B     # at Host B's prompt: send a probe to Host A (address 0)
+echo 5 hello-from-A
+```
+
+At Host B's prompt, send a probe to Host A (address 0):
+
+```text
+echo 0 hello-from-B
 ```
 
 Type `quit` at a host prompt to stop that host, and press Ctrl-C to stop a

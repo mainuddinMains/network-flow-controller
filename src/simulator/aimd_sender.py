@@ -228,9 +228,14 @@ class AIMDSender:
         rate. Every timeout, fresh or not, counts towards the silence limit.
         """
         fresh_timeouts = self._take_fresh_timeouts()
+        rate_before = self.rate_pps
         self.controller.update(successful_replies, fresh_timeouts)
         if fresh_timeouts:
-            self._last_decrease_at = now
+            # Move the cutoff only when the rate actually fell. At the minimum
+            # rate a timeout cannot lower it, so later timeouts from probes
+            # sent at that same rate must still count and hold the rate.
+            if self.rate_pps < rate_before:
+                self._last_decrease_at = now
             event = "decrease"
         elif successful_replies:
             event = "increase"

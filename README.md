@@ -88,8 +88,10 @@ An output path may instead be set as `fixed_sender.output` in the INI file.
 
 Use `--mode aimd` to adjust the sending rate from probe replies and timeouts.
 The default policy starts at 20 packets/s, increases by 5 packets/s after a
-clean one-second interval, halves the rate after an interval with timeouts,
-and clamps the rate to 5–150 packets/s. It stops sending after three
+clean one-second interval, halves the rate after an interval with new
+timeouts, and clamps the rate to 5–150 packets/s. A timeout is new only if
+its probe was sent at or after the latest decrease, so one overload halves the
+rate once rather than twice in a row. It stops sending after three
 timeout-bearing control intervals without successful feedback; empty intervals
 do not reset this silence count. Probe outcomes and rate samples are saved to
 separate CSV files. The response-drain period is the configured probe timeout

@@ -59,6 +59,8 @@ class AIMDSender:
         before the sender stops.
     :param packet_size_bytes: Optional serialized datagram size, including
         the protocol header.
+    :param slow_start: Double the rate after each clean interval until the
+        first decrease, then use additive increase. Off by default.
     """
 
     def __init__(
@@ -74,6 +76,7 @@ class AIMDSender:
         probe_timeout_s: float | None = None,
         max_silent_intervals: int = DEFAULT_MAX_SILENT_INTERVALS,
         packet_size_bytes: int | None = None,
+        slow_start: bool = False,
     ) -> None:
         """Validate settings and create the rate controller."""
         if (
@@ -132,6 +135,7 @@ class AIMDSender:
             min_rate_pps=min_rate_pps,
             max_rate_pps=max_rate_pps,
             additive_increase_pps=additive_increase_pps,
+            slow_start=slow_start,
         )
         self.rate_samples: list[RateSample] = []
         self.stopped_for_silence = False
@@ -229,6 +233,7 @@ class AIMDSender:
         """
         fresh_timeouts = self._take_fresh_timeouts()
         rate_before = self.rate_pps
+        was_slow_start = self.controller.in_slow_start
         self.controller.update(successful_replies, fresh_timeouts)
         if fresh_timeouts:
             # Move the cutoff only when the rate actually fell. At the minimum
@@ -238,7 +243,7 @@ class AIMDSender:
                 self._last_decrease_at = now
             event = "decrease"
         elif successful_replies:
-            event = "increase"
+            event = "slow_start" if was_slow_start else "increase"
         else:
             event = "hold"
 

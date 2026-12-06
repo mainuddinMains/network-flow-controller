@@ -148,6 +148,7 @@ def _run_single_experiment(
     max_silent_intervals: int,
     probe_timeout_seconds: float | None,
     bottleneck_next_hop: int,
+    aimd_slow_start: bool = False,
 ) -> tuple[dict, list[dict], list[dict]]:
     """Run one mode with a fresh topology and collect its output."""
     run_directory.mkdir(parents=True, exist_ok=True)
@@ -251,6 +252,7 @@ def _run_single_experiment(
                 probe_timeout_s=probe_timeout_seconds,
                 max_silent_intervals=max_silent_intervals,
                 packet_size_bytes=packet_size_bytes,
+                slow_start=aimd_slow_start,
             )
             probe_results = sender.run(probe_path, rate_path)
             run_rates = [
@@ -340,6 +342,7 @@ def run_track_c_comparison(
     max_silent_intervals: int = DEFAULT_MAX_SILENT_INTERVALS,
     probe_timeout_seconds: float | None = None,
     bottleneck_next_hop: int = DEFAULT_BOTTLENECK_NEXT_HOP,
+    aimd_slow_start: bool = False,
 ) -> dict[str, object]:
     """Run at least three fixed-rate and three AIMD experiments.
 
@@ -417,6 +420,8 @@ def run_track_c_comparison(
     service_rate_pps = bottleneck_bits_per_second / (packet_size_bytes * 8)
     if fixed_rate_pps <= service_rate_pps:
         raise ValueError("fixed_rate_pps must exceed the bottleneck service rate")
+    if not isinstance(aimd_slow_start, bool):
+        raise ValueError("aimd_slow_start must be a boolean")
     if aimd_initial_rate_pps >= service_rate_pps:
         raise ValueError("aimd_initial_rate_pps must start below the service rate")
 
@@ -462,6 +467,7 @@ def run_track_c_comparison(
                 max_silent_intervals=max_silent_intervals,
                 probe_timeout_seconds=effective_probe_timeout_seconds,
                 bottleneck_next_hop=bottleneck_next_hop,
+                aimd_slow_start=aimd_slow_start,
             )
             summaries.append(summary)
             rate_rows.extend(samples)
@@ -528,6 +534,7 @@ def run_track_c_comparison(
         "additive_increase_pps": additive_increase_pps,
         "control_interval_seconds": control_interval_seconds,
         "max_silent_intervals": max_silent_intervals,
+        "aimd_slow_start": aimd_slow_start,
         "probe_timeout_seconds": effective_probe_timeout_seconds,
         "response_drain_seconds": effective_probe_timeout_seconds + 0.25,
         "goodput_interval": "sender duration; response drain excluded",
@@ -580,6 +587,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--control-interval", type=_positive_float, default=1)
     parser.add_argument("--max-silent-intervals", type=_positive_int, default=3)
     parser.add_argument("--probe-timeout", type=_positive_float)
+    parser.add_argument(
+        "--aimd-slow-start",
+        action="store_true",
+        help="double the AIMD rate each clean interval until the first loss",
+    )
     args = parser.parse_args(argv)
     try:
         report = run_track_c_comparison(
@@ -596,6 +608,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             control_interval_seconds=args.control_interval,
             max_silent_intervals=args.max_silent_intervals,
             probe_timeout_seconds=args.probe_timeout,
+            aimd_slow_start=args.aimd_slow_start,
         )
     except (OSError, ValueError, RuntimeError) as error:
         parser.error(str(error))

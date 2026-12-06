@@ -36,6 +36,7 @@ class _AIMDOptions:
     packet_size_bytes: int | None
     probe_output: Path
     rate_output: Path
+    slow_start: bool
 
 
 def _positive_rate(value: str) -> float:
@@ -142,7 +143,15 @@ def _read_aimd_options(args: argparse.Namespace) -> _AIMDOptions:
             else probe_output.with_name(f"{probe_output.stem}-rate.csv")
         )
 
+    slow_start = args.slow_start
+    if not slow_start and sender.get("slow_start") is not None:
+        raw_slow_start = sender["slow_start"].strip().lower()
+        if raw_slow_start not in ("true", "false", "yes", "no", "1", "0"):
+            raise ValueError("[aimd_sender] slow_start must be true or false")
+        slow_start = raw_slow_start in ("true", "yes", "1")
+
     return _AIMDOptions(
+        slow_start=slow_start,
         destination=destination,
         duration=duration,
         initial_rate_pps=initial_rate,
@@ -184,6 +193,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         type=_positive_count,
         help="exact serialized datagram size in bytes, including the header",
     )
+    parser.add_argument(
+        "--slow-start",
+        action="store_true",
+        help="AIMD only: double the rate each clean interval until the first loss",
+    )
     args = parser.parse_args(argv)
 
     host = None
@@ -200,7 +214,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     args.probe_timeout,
                     args.max_silent_intervals,
                 )
-            ):
+            ) or args.slow_start:
                 raise ValueError("AIMD-only options require --mode aimd")
             host = build_host_from_ini(
                 args.config,
@@ -252,6 +266,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 probe_timeout_s=options.probe_timeout_s,
                 max_silent_intervals=options.max_silent_intervals,
                 packet_size_bytes=options.packet_size_bytes,
+                slow_start=options.slow_start,
             )
             results = sender.run(options.probe_output, options.rate_output)
             output = options.probe_output

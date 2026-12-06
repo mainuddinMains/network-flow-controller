@@ -110,8 +110,17 @@ class RateAIMDController:
         min_rate_pps: float = 5.0,
         max_rate_pps: float = 150.0,
         additive_increase_pps: float = 5.0,
+        slow_start: bool = False,
     ) -> None:
-        """Validate and store the bounded rate-control parameters."""
+        """Validate and store the bounded rate-control parameters.
+
+        With ``slow_start`` enabled, the rate doubles after each clean interval
+        until the first decrease, then switches to additive increase, like TCP
+        slow start. This reaches the bottleneck rate in a few intervals
+        instead of climbing linearly from a low starting rate.
+        """
+        if not isinstance(slow_start, bool):
+            raise ValueError("slow_start must be a boolean")
         for name, value in (
             ("initial_rate_pps", initial_rate_pps),
             ("min_rate_pps", min_rate_pps),
@@ -132,13 +141,16 @@ class RateAIMDController:
         self.min_rate_pps = float(min_rate_pps)
         self.max_rate_pps = float(max_rate_pps)
         self.additive_increase_pps = float(additive_increase_pps)
+        self.in_slow_start = slow_start
 
     def update(self, successful_replies: int, timeouts: int) -> float:
         """Apply one interval's feedback and return the new packets/second rate.
 
-        Any timeout causes one multiplicative decrease for the interval.
-        Additive increase occurs only when at least one reply succeeded and no
-        timeout occurred. An interval without feedback leaves the rate alone.
+        Any timeout causes one multiplicative decrease for the interval and
+        ends slow start. An increase occurs only when at least one reply
+        succeeded and no timeout occurred: the rate doubles during slow start
+        and otherwise grows additively. An interval without feedback leaves
+        the rate alone.
         """
         for name, value in (
             ("successful_replies", successful_replies),
@@ -149,11 +161,13 @@ class RateAIMDController:
 
         if timeouts:
             self.rate_pps = max(self.min_rate_pps, self.rate_pps / 2)
+            self.in_slow_start = False
         elif successful_replies:
-            self.rate_pps = min(
-                self.max_rate_pps,
-                self.rate_pps + self.additive_increase_pps,
-            )
+            if self.in_slow_start:
+                increased = self.rate_pps * 2
+            else:
+                increased = self.rate_pps + self.additive_increase_pps
+            self.rate_pps = min(self.max_rate_pps, increased)
         return self.rate_pps
 
 

@@ -5,6 +5,7 @@ import json
 import socket
 import struct
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -343,3 +344,94 @@ def test_timeout_at_minimum_rate_does_not_move_the_cutoff():
     )
     assert sender.rate_pps == 5
     assert sender.rate_samples[-1].event == "decrease"
+
+
+# ----------------------------------------------------------------------
+# Opt-in slow start
+# ----------------------------------------------------------------------
+
+
+def test_slow_start_doubles_until_first_loss_then_adds():
+    """Slow start doubles on clean intervals and switches to +5 after a loss."""
+    controller = RateAIMDController(
+        initial_rate_pps=20,
+        min_rate_pps=5,
+        max_rate_pps=150,
+        additive_increase_pps=5,
+        slow_start=True,
+    )
+
+    assert controller.update(successful_replies=5, timeouts=0) == 40
+    assert controller.update(successful_replies=0, timeouts=0) == 40
+    assert controller.update(successful_replies=5, timeouts=0) == 80
+    assert controller.in_slow_start
+    assert controller.update(successful_replies=5, timeouts=1) == 40
+    assert not controller.in_slow_start
+    assert controller.update(successful_replies=5, timeouts=0) == 45
+    assert controller.update(successful_replies=5, timeouts=0) == 50
+
+
+def test_slow_start_doubling_is_capped_at_the_maximum_rate():
+    """Doubling never exceeds the configured maximum rate."""
+    controller = RateAIMDController(
+        initial_rate_pps=20, max_rate_pps=150, slow_start=True
+    )
+
+    for expected in (40, 80, 150, 150):
+        assert controller.update(successful_replies=5, timeouts=0) == expected
+    assert controller.in_slow_start
+
+
+def test_slow_start_is_off_by_default_and_must_be_boolean():
+    """The default controller keeps additive increase from the start."""
+    controller = RateAIMDController(initial_rate_pps=20)
+    assert not controller.in_slow_start
+    assert controller.update(successful_replies=5, timeouts=0) == 25
+
+    with pytest.raises(ValueError, match="slow_start"):
+        RateAIMDController(slow_start="yes")
+
+
+def test_sender_labels_slow_start_steps_in_the_rate_log():
+    """Doubling steps are logged as slow_start, later growth as increase."""
+    host = _FakeHost()
+    sender = _sender(host, initial_rate_pps=20, slow_start=True)
+
+    _control_step(sender, host, now=1.0, successes_sent_at=(0.5,))
+    assert sender.rate_pps == 40
+    assert sender.rate_samples[-1].event == "slow_start"
+
+    _control_step(sender, host, now=2.0, timeouts_sent_at=(1.2,))
+    assert sender.rate_pps == 20
+    assert sender.rate_samples[-1].event == "decrease"
+
+    _control_step(sender, host, now=3.0, successes_sent_at=(2.5,))
+    assert sender.rate_pps == 25
+    assert sender.rate_samples[-1].event == "increase"
+
+
+_HOST_A_CONFIG = (
+    Path(__file__).resolve().parents[1]
+    / "src"
+    / "simulator"
+    / "host configurations"
+    / "hostA.ini"
+)
+
+
+def test_slow_start_flag_requires_aimd_mode():
+    """The host CLI rejects --slow-start for the fixed-rate sender."""
+    with pytest.raises(SystemExit):
+        main(
+            [
+                "--config",
+                str(_HOST_A_CONFIG),
+                "--destination",
+                "5",
+                "--rate",
+                "5",
+                "--duration",
+                "1",
+                "--slow-start",
+            ]
+        )

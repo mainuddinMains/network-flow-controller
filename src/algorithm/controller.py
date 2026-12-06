@@ -109,7 +109,8 @@ class RateAIMDController:
         initial_rate_pps: float = 20.0,
         min_rate_pps: float = 5.0,
         max_rate_pps: float = 150.0,
-        additive_increase_pps: float = 5.0,
+        additive_increase_pps: float = 10.0,
+        multiplicative_decrease_factor: float = 0.85,
     ) -> None:
         """Validate and store the bounded rate-control parameters."""
         for name, value in (
@@ -117,6 +118,7 @@ class RateAIMDController:
             ("min_rate_pps", min_rate_pps),
             ("max_rate_pps", max_rate_pps),
             ("additive_increase_pps", additive_increase_pps),
+            ("multiplicative_decrease_factor", multiplicative_decrease_factor),
         ):
             if (
                 not isinstance(value, (int, float))
@@ -127,11 +129,18 @@ class RateAIMDController:
                 raise ValueError(f"{name} must be finite and positive")
         if not min_rate_pps <= initial_rate_pps <= max_rate_pps:
             raise ValueError("initial_rate_pps must be between the rate limits")
+        if not 0 < multiplicative_decrease_factor < 1:
+            raise ValueError(
+                "multiplicative_decrease_factor must be strictly between 0 and 1"
+            )
 
         self.rate_pps = float(initial_rate_pps)
         self.min_rate_pps = float(min_rate_pps)
         self.max_rate_pps = float(max_rate_pps)
         self.additive_increase_pps = float(additive_increase_pps)
+        self.multiplicative_decrease_factor = float(
+            multiplicative_decrease_factor
+        )
 
     def update(self, successful_replies: int, timeouts: int) -> float:
         """Apply one interval's feedback and return the new packets/second rate.
@@ -148,7 +157,10 @@ class RateAIMDController:
                 raise ValueError(f"{name} must be a non-negative integer")
 
         if timeouts:
-            self.rate_pps = max(self.min_rate_pps, self.rate_pps / 2)
+            self.rate_pps = max(
+                self.min_rate_pps,
+                self.rate_pps * self.multiplicative_decrease_factor,
+            )
         elif successful_replies:
             self.rate_pps = min(
                 self.max_rate_pps,

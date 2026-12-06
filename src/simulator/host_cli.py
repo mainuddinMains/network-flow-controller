@@ -15,6 +15,7 @@ from src.simulator.aimd_sender import (
     DEFAULT_MAX_RATE_PPS,
     DEFAULT_MAX_SILENT_INTERVALS,
     DEFAULT_MIN_RATE_PPS,
+    DEFAULT_MULTIPLICATIVE_DECREASE_FACTOR,
     AIMDSender,
 )
 from src.simulator.host_builder import build_host_from_ini
@@ -30,6 +31,7 @@ class _AIMDOptions:
     min_rate_pps: float
     max_rate_pps: float
     additive_increase_pps: float
+    multiplicative_decrease_factor: float
     control_interval_s: float
     probe_timeout_s: float | None
     max_silent_intervals: int
@@ -71,6 +73,19 @@ def _positive_count(value: str) -> int:
     return count
 
 
+def _decrease_factor(value: str) -> float:
+    """Parse a multiplicative decrease factor strictly between zero and one."""
+    try:
+        factor = float(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(
+            "must be a number strictly between 0 and 1"
+        ) from error
+    if not math.isfinite(factor) or not 0 < factor < 1:
+        raise argparse.ArgumentTypeError("must be strictly between 0 and 1")
+    return factor
+
+
 def _read_aimd_options(args: argparse.Namespace) -> _AIMDOptions:
     """Resolve AIMD settings, preferring CLI options over the INI section."""
     reader = configparser.ConfigParser()
@@ -108,6 +123,14 @@ def _read_aimd_options(args: argparse.Namespace) -> _AIMDOptions:
         "additive_increase",
         DEFAULT_ADDITIVE_INCREASE_PPS,
     )
+    multiplicative_decrease_factor = args.multiplicative_decrease_factor
+    if multiplicative_decrease_factor is None:
+        raw_factor = sender.get("multiplicative_decrease_factor")
+        multiplicative_decrease_factor = (
+            DEFAULT_MULTIPLICATIVE_DECREASE_FACTOR
+            if raw_factor is None
+            else float(raw_factor)
+        )
     control_interval = configured_float(
         args.control_interval,
         "control_interval",
@@ -149,6 +172,7 @@ def _read_aimd_options(args: argparse.Namespace) -> _AIMDOptions:
         min_rate_pps=min_rate,
         max_rate_pps=max_rate,
         additive_increase_pps=additive_increase,
+        multiplicative_decrease_factor=multiplicative_decrease_factor,
         control_interval_s=control_interval,
         probe_timeout_s=probe_timeout,
         max_silent_intervals=max_silent_intervals,
@@ -176,6 +200,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--min-rate", type=_positive_rate)
     parser.add_argument("--max-rate", type=_positive_rate)
     parser.add_argument("--additive-increase", type=_positive_rate)
+    parser.add_argument(
+        "--multiplicative-decrease-factor",
+        type=_decrease_factor,
+    )
     parser.add_argument("--control-interval", type=_positive_duration)
     parser.add_argument("--probe-timeout", type=_positive_duration)
     parser.add_argument("--max-silent-intervals", type=_positive_count)
@@ -196,6 +224,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     args.min_rate,
                     args.max_rate,
                     args.additive_increase,
+                    args.multiplicative_decrease_factor,
                     args.control_interval,
                     args.probe_timeout,
                     args.max_silent_intervals,
@@ -248,6 +277,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 min_rate_pps=options.min_rate_pps,
                 max_rate_pps=options.max_rate_pps,
                 additive_increase_pps=options.additive_increase_pps,
+                multiplicative_decrease_factor=(
+                    options.multiplicative_decrease_factor
+                ),
                 control_interval_s=options.control_interval_s,
                 probe_timeout_s=options.probe_timeout_s,
                 max_silent_intervals=options.max_silent_intervals,
@@ -260,6 +292,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "rate_samples": len(sender.rate_samples),
                 "stopped_for_silence": sender.stopped_for_silence,
                 "packet_size_bytes": sender.packet_size_bytes,
+                "additive_increase_pps": options.additive_increase_pps,
+                "multiplicative_decrease_factor": (
+                    options.multiplicative_decrease_factor
+                ),
             }
     except (OSError, configparser.Error, KeyError, ValueError, RuntimeError) as error:
         parser.error(str(error))

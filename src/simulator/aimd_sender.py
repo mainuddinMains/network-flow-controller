@@ -15,7 +15,8 @@ from src.telemetry.netlog import format_event, get_device_logger
 DEFAULT_INITIAL_RATE_PPS = 20.0
 DEFAULT_MIN_RATE_PPS = 5.0
 DEFAULT_MAX_RATE_PPS = 150.0
-DEFAULT_ADDITIVE_INCREASE_PPS = 5.0
+DEFAULT_ADDITIVE_INCREASE_PPS = 10.0
+DEFAULT_MULTIPLICATIVE_DECREASE_FACTOR = 0.85
 DEFAULT_CONTROL_INTERVAL_S = 1.0
 DEFAULT_MAX_SILENT_INTERVALS = 3
 _AIMD_PAYLOAD_ID_SIZE = len("aimd-" + "0" * 12 + "-" + "0" * 16)
@@ -38,13 +39,11 @@ class AIMDSender:
 
     The sender samples feedback at a fixed interval. It adds a fixed number of
     packets per second only when replies arrived without new timeouts, and
-    halves the rate once when one or more probes timed out. Each congestion
-    event causes only one decrease: timeouts of probes sent before the most
-    recent decrease were already caused by the rate that was cut, so they do
-    not halve the rate again. They still count as silence. After three
-    timeout-bearing intervals without successful feedback by default, it stops
-    sending. Empty intervals do not reset this silence count. The receiver-
-    drain period is the response timeout plus 250 ms.
+    multiplies the rate by its decrease factor once when one or more probes
+    timed out. After three timeout-bearing intervals without successful
+    feedback by default, it stops sending. Empty intervals do not reset this
+    silence count. The receiver-drain period is the response timeout plus
+    250 ms.
 
     :param host: Host used to send probes and collect replies.
     :param destination: Virtual address of the receiving host.
@@ -53,6 +52,8 @@ class AIMDSender:
     :param min_rate_pps: Lowest allowed probe rate.
     :param max_rate_pps: Highest allowed probe rate.
     :param additive_increase_pps: Rate increase after a clean feedback interval.
+    :param multiplicative_decrease_factor: Fraction of the current rate kept
+        after a timeout-bearing interval; must be strictly between zero and one.
     :param control_interval_s: Seconds between feedback control points.
     :param probe_timeout_s: Per-probe response timeout; defaults to the Host's.
     :param max_silent_intervals: Timeout-bearing intervals without success
@@ -74,6 +75,9 @@ class AIMDSender:
         probe_timeout_s: float | None = None,
         max_silent_intervals: int = DEFAULT_MAX_SILENT_INTERVALS,
         packet_size_bytes: int | None = None,
+        multiplicative_decrease_factor: float = (
+            DEFAULT_MULTIPLICATIVE_DECREASE_FACTOR
+        ),
     ) -> None:
         """Validate settings and create the rate controller."""
         if (
@@ -132,6 +136,7 @@ class AIMDSender:
             min_rate_pps=min_rate_pps,
             max_rate_pps=max_rate_pps,
             additive_increase_pps=additive_increase_pps,
+            multiplicative_decrease_factor=multiplicative_decrease_factor,
         )
         self.rate_samples: list[RateSample] = []
         self.stopped_for_silence = False
@@ -378,6 +383,10 @@ class AIMDSender:
             "start",
             destination=self.destination,
             initial_rate_pps=self.rate_pps,
+            additive_increase_pps=self.controller.additive_increase_pps,
+            multiplicative_decrease_factor=(
+                self.controller.multiplicative_decrease_factor
+            ),
             duration_s=self.duration,
             control_interval_s=self.control_interval_s,
             probe_timeout_s=self.probe_timeout_s,

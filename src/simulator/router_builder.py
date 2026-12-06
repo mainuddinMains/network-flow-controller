@@ -20,12 +20,14 @@ def build_router_from_ini(
     file_path: Path,
     *,
     capacity_overrides_bits_per_second: dict[int, float] | None = None,
+    seed_override: int | None = None,
 ) -> Router:
     """Load router settings from ``file_path`` and return a configured Router.
 
     Delay values in the INI ``routing.delays`` field are milliseconds and are
     converted to seconds for ``Router``. Capacity overrides replace the
-    configured bit-rate value for matching next hops.
+    configured bit-rate value for matching next hops. ``seed_override``
+    replaces the configured random-loss seed for this instance.
     """
     print()
 
@@ -55,15 +57,17 @@ def build_router_from_ini(
     if raw_link_loss:
         link_loss_values = _parse_float_list(raw_link_loss)
         if len(link_loss_values) != len(neighbor_list):
-            raise ValueError(
-                "loss.link_loss must provide one probability per neighbor"
-            )
+            raise ValueError("loss.link_loss must provide one probability per neighbor")
         link_loss = dict(zip(neighbor_list, link_loss_values))
 
     # Optional seed for reproducible loss decisions. Omitted means the router
     # generates one and logs it at startup.
     raw_seed = reader["loss"].get("seed")
-    seed = int(raw_seed) if raw_seed else None
+    seed = (
+        seed_override
+        if seed_override is not None
+        else (int(raw_seed) if raw_seed else None)
+    )
 
     outbound_capacity: dict[int, float] = {}
     outbound_capacity_bits_per_second: dict[int, float] = {}
@@ -94,9 +98,7 @@ def build_router_from_ini(
                 )
             next_hop = int(raw_next_hop)
             if next_hop not in neighbor_list:
-                raise ValueError(
-                    "bottleneck.next_hop must be one of routing.neighbors"
-                )
+                raise ValueError("bottleneck.next_hop must be one of routing.neighbors")
             if raw_capacity_bps is not None:
                 capacity_bps = float(raw_capacity_bps)
                 if capacity_bps <= 0:
@@ -107,13 +109,9 @@ def build_router_from_ini(
                 if capacity_pps <= 0:
                     raise ValueError("bottleneck capacity must be positive")
                 outbound_capacity[next_hop] = capacity_pps
-    for next_hop, capacity_bps in (
-        capacity_overrides_bits_per_second or {}
-    ).items():
+    for next_hop, capacity_bps in (capacity_overrides_bits_per_second or {}).items():
         if next_hop not in neighbor_list:
-            raise ValueError(
-                "capacity override next hops must be configured neighbors"
-            )
+            raise ValueError("capacity override next hops must be configured neighbors")
         outbound_capacity_bits_per_second[next_hop] = capacity_bps
 
     return Router(

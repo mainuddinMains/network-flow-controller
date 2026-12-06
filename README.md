@@ -87,15 +87,18 @@ An output path may instead be set as `fixed_sender.output` in the INI file.
 **Run an adaptive AIMD host probe sender**
 
 Use `--mode aimd` to adjust the sending rate from probe replies and timeouts.
-The default policy starts at 20 packets/s, increases by 5 packets/s after a
-clean one-second interval, halves the rate after an interval with new
-timeouts, and clamps the rate to 5–150 packets/s. A timeout is new only if
-its probe was sent at or after the latest decrease, so one overload halves the
-rate once rather than twice in a row. It stops sending after three
-timeout-bearing control intervals without successful feedback; empty intervals
-do not reset this silence count. Probe outcomes and rate samples are saved to
-separate CSV files. The response-drain period is the configured probe timeout
-plus 250 ms (1.25 seconds with the default one-second timeout).
+The default policy starts at 20 packets/s, increases by 10 packets/s after a
+clean one-second interval, multiplies the rate by 0.85 after an interval with
+timeouts, and clamps the rate to 5–150 packets/s. This less aggressive
+multiplicative decrease, together with the faster additive recovery, improved
+throughput in the documented comparison while retaining a substantial
+delivery-ratio advantage over fixed-rate sending. The factor can be overridden
+with `--multiplicative-decrease-factor` and in the host INI.
+It stops sending after three timeout-bearing control intervals without
+successful feedback; empty intervals do not reset this silence count. Probe
+outcomes and rate samples are saved to separate CSV files. The response-drain
+period is the configured probe timeout plus 250 ms (1.25 seconds with the
+default one-second timeout).
 
 ```bash
 python -m src.simulator.host_cli \
@@ -117,7 +120,8 @@ initial_rate = 20
 packet_size_bytes = 1000
 min_rate = 5
 max_rate = 150
-additive_increase = 5
+multiplicative_decrease_factor = 0.85
+additive_increase = 10
 control_interval = 1
 probe_timeout = 1
 max_silent_intervals = 3
@@ -141,7 +145,9 @@ conditions before starting and drains probe responses after each sending run.
 python -m src.simulator.track_c_experiment --output results/track-c
 ```
 
-The output contains per-run probe CSVs, a summary with delivery ratio,
+The default AIMD settings are a 10 packets/s additive increase and a 0.85
+multiplicative decrease factor; both can be changed with CLI options. The
+output contains per-run probe CSVs, a summary with delivery ratio,
 unique-payload goodput, and overload-drop counts, a combined rate/overload
 time-series, and a plot. The time series includes observed packet rates and
 configured target rates. Goodput is measured over the configured sending

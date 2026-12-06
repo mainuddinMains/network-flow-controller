@@ -91,12 +91,18 @@ monotonic clock:
 
 | Feedback during the interval | Rate action |
 |---|---|
-| At least one successful reply and no timeouts | Add 5 packets/s |
-| One or more timeouts | Halve the rate once |
-| No completed result | Hold the current rate |
+| At least one successful reply and no new timeouts | Add 5 packets/s |
+| One or more new timeouts | Halve the rate once |
+| No completed result, or only old timeouts | Hold the current rate |
 
-If an interval contains both successes and timeouts, the timeout takes
-precedence and the rate is halved. The rate is clamped between 5 and 150
+If an interval contains both successes and new timeouts, the timeout takes
+precedence and the rate is halved. A timeout is **new** only if its probe was
+sent at or after the latest decrease. Probes sent before a decrease were
+paced at the rate that was just cut, and with a one-second timeout their
+losses often arrive in the next interval too. Ignoring those old timeouts for
+rate control means one congestion event causes one halving, not two in a row
+(the same idea as TCP reducing its window once per window of data). Old
+timeouts still count towards the silent-receiver limit below. The rate is clamped between 5 and 150
 packets/s. The defaults are a starting rate of 20 packets/s and a one-second
 control interval. The sender paces individual probes at the current rate; it
 does not send a one-second batch.
@@ -126,7 +132,9 @@ The fixed sender also avoids catch-up bursts: if a send is delayed, it waits
 for the next pacing interval rather than immediately sending missed slots.
 Because real thread scheduling is imperfect, the experiment records both the
 configured target and the observed send rate. In the completed run, the fixed
-sender's observed mean was 108.74 packets/s, while AIMD's was 51.69 packets/s.
+sender's observed mean was 92.63 packets/s, while AIMD's was 45.98 packets/s.
+Observed rates depend on how busy the machine is: an earlier run on a less
+loaded machine (30 November) measured 108.74 packets/s for the fixed sender.
 
 ## Metrics and observed outcome
 
@@ -142,24 +150,38 @@ sender's observed mean was 108.74 packets/s, while AIMD's was 51.69 packets/s.
   sends per one-second interval. The plot overlays observed sender rates with
   cumulative overload-drop events on a common elapsed-time axis.
 
-The measured means across the three repetitions were:
+The measured means across the three repetitions (4 December) were:
 
 | Mode | Mean PDR | Mean payload goodput | Mean overload drops per run |
 |---|---:|---:|---:|
-| Fixed-rate | 58.32% | 62.85 kB/s | 2,719 |
-| AIMD | 99.24% | 50.83 kB/s | 24 |
+| Fixed-rate | 72.56% | 66.58 kB/s | 1,526 |
+| AIMD (one decrease per congestion event) | 98.99% | 45.18 kB/s | 21 |
+| AIMD, previous rule (for comparison) | 99.57% | 40.81 kB/s | 11 |
 
 This run illustrates the tradeoff: the fixed sender delivered more payload
 bytes per second, but had a much lower delivery ratio and many more overload
 drops. AIMD backed off when timeout feedback arrived and resumed gradual
-increases after successful feedback returned. One AIMD repetition had more
-overload drops than the others, showing that pacing and feedback timing affect
-this zero-buffer model.
+increases after successful feedback returned.
 
-During the first five seconds of AIMD run 1, before the first overload event,
-successful echo RTTs ranged from 177 to 211 ms (median 198 ms). The default
-one-second timeout therefore exceeded the largest observed unloaded RTT by
-more than a factor of four.
+**Effect of decreasing once per congestion event.** The two AIMD rows were
+measured back to back on the same machine; the fixed sender's goodput was
+almost identical in both batches (67.06 and 66.58 kB/s), so conditions were
+comparable. Under the previous rule, timeouts from one overload often arrived
+in two consecutive control intervals, so the rate was halved twice in a row
+(seven such back-to-back decreases across three runs, reaching as low as
+6.2 packets/s). With the current rule there were no back-to-back decreases.
+Mean AIMD goodput rose by 11%, from 40.81 to 45.18 kB/s, at the cost of a few
+more overload drops while staying near 99% delivery. In runs 2 and 3 goodput
+rose from about 41 to 51–52 kB/s. Run 1 (32.22 kB/s) was disturbed by the
+machine: between 33 and 46 seconds Router B recorded overload drops in tight
+clusters (five within 0.3 ms) while AIMD sent only 15–45 packets/s, well below
+the 100 packets/s service rate, which points to the operating system pausing
+and then releasing queued packets rather than to the sender's rate.
+
+In AIMD run 1, before the first overload event at 4.1 seconds, successful
+echo RTTs ranged from 164 to 364 ms (median 180 ms). The default one-second
+timeout therefore exceeded the largest observed unloaded RTT by a factor of
+about 2.7.
 
 ## Supporting files and artifacts
 
@@ -180,16 +202,20 @@ more than a factor of four.
 ### Completed run
 
 The full run used for the table is stored locally in
-`results/track-c-final-20261130/`. The `results/` directory is ignored by Git.
+`results/track-c-20261204-fixed/`, and the previous-rule comparison run in
+`results/track-c-20261204-original/`. The `results/` directory is ignored by
+Git.
 
-- [Summary CSV](../results/track-c-final-20261130/summary.csv)
-- [Summary JSON and settings](../results/track-c-final-20261130/summary.json)
-- [Observed/target rate time series](../results/track-c-final-20261130/rate-timeseries.csv)
-- [Router overload event log (CSV)](../results/track-c-final-20261130/overload-events.csv)
-- [Rate and overload plot](../results/track-c-final-20261130/rate-overload.png)
-- [Fixed run 1 probe outcomes](../results/track-c-final-20261130/fixed/run-1/probes.csv)
-- [AIMD run 2 probe outcomes](../results/track-c-final-20261130/aimd/run-2/probes.csv)
-- [AIMD run 2 control samples](../results/track-c-final-20261130/aimd/run-2/rate.csv)
+- [Summary CSV](../results/track-c-20261204-fixed/summary.csv)
+- [Summary JSON and settings](../results/track-c-20261204-fixed/summary.json)
+- [Observed/target rate time series](../results/track-c-20261204-fixed/rate-timeseries.csv)
+- [Router overload event log (CSV)](../results/track-c-20261204-fixed/overload-events.csv)
+- [Rate and overload plot](../results/track-c-20261204-fixed/rate-overload.png)
+- [Fixed run 1 probe outcomes](../results/track-c-20261204-fixed/fixed/run-1/probes.csv)
+- [AIMD run 2 probe outcomes](../results/track-c-20261204-fixed/aimd/run-2/probes.csv)
+- [AIMD run 2 control samples](../results/track-c-20261204-fixed/aimd/run-2/rate.csv)
+- [Previous-rule summary CSV](../results/track-c-20261204-original/summary.csv)
+- [Previous-rule rate and overload plot](../results/track-c-20261204-original/rate-overload.png)
 
 The comparison runner does not retain a separate raw `.log` file. Router
 overload records are captured from the structured `event=overload_drop`

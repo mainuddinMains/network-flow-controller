@@ -189,12 +189,80 @@ are implemented.
 
 <img width="5767" height="6522" alt="diagram" src="https://github.com/user-attachments/assets/3e0f0264-9de8-4dc6-a27f-5ecbd8bb19ab" />
 
-## Demo comand
-```text
-cd ~/Documents/network-flow-controller
+## Demo command
+
+Run from the repository root (the folder that contains `src/` and `README.md`):
+
+```bash
 source .venv/bin/activate
 python -m src.simulator.network_demo
 ```
+
+## Detailed output: run each device in its own terminal
+
+To watch every device's log separately, open **six terminals**. In each one,
+go to the repository root and activate the virtual environment:
+
+```bash
+source .venv/bin/activate
+```
+
+Then start one device per terminal, routers first:
+
+**Router A**
+
+```bash
+python -c "from pathlib import Path; from src.simulator.router_builder import build_router_from_ini; r=build_router_from_ini(Path('src/simulator/router configurations/routerA.ini')); r.operation_loop()"
+```
+
+**Router B**
+
+```bash
+python -c "from pathlib import Path; from src.simulator.router_builder import build_router_from_ini; r=build_router_from_ini(Path('src/simulator/router configurations/routerB.ini')); r.operation_loop()"
+```
+
+**Router C**
+
+```bash
+python -c "from pathlib import Path; from src.simulator.router_builder import build_router_from_ini; r=build_router_from_ini(Path('src/simulator/router configurations/routerC.ini')); r.operation_loop()"
+```
+
+**Router D**
+
+```bash
+python -c "from pathlib import Path; from src.simulator.router_builder import build_router_from_ini; r=build_router_from_ini(Path('src/simulator/router configurations/routerD.ini')); r.operation_loop()"
+```
+
+**Host A**
+
+```bash
+python -c "from pathlib import Path; from src.simulator.host_builder import build_host_from_ini; h=build_host_from_ini(Path('src/simulator/host configurations/hostA.ini')); h.run()"
+```
+
+**Host B**
+
+```bash
+python -c "from pathlib import Path; from src.simulator.host_builder import build_host_from_ini; h=build_host_from_ini(Path('src/simulator/host configurations/hostB.ini')); h.run()"
+```
+
+Each host shows a `>` prompt. These are **not shell commands**; type them at
+the host prompt. The format is `echo <destination address> <message>`:
+
+At Host A's prompt, send a probe to Host B (address 5):
+
+```text
+echo 5 hello-from-A
+```
+
+At Host B's prompt, send a probe to Host A (address 0):
+
+```text
+echo 0 hello-from-B
+```
+
+Type `quit` at a host prompt to stop that host, and press Ctrl-C to stop a
+router. All six devices use fixed UDP ports 60000–60005, so stop them before
+running the tests or the Track C experiment.
 
 ## Documentation
 

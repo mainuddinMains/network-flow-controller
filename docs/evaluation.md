@@ -66,30 +66,60 @@ bytes divided by 60 seconds, excluding the protocol header and response drain.
 Probe payloads were padded to keep the serialized datagram size identical in
 both modes. The comparison CSV includes target and observed packet rates;
 observed rates are measured in one-second sending windows.
-In AIMD run 1's first five seconds, before the first overload event, successful
-echo RTTs ranged from 177 to 211 ms (median 198 ms), so the one-second timeout
-was over four times the largest observed unloaded RTT.
+AIMD halves its rate at most once per congestion event: a timeout only
+triggers a decrease if its probe was sent at or after the latest decrease.
+In AIMD run 1, before the first overload event at 4.1 seconds, successful echo
+RTTs ranged from 164 to 364 ms (median 180 ms), so the one-second timeout was
+about 2.7 times the largest observed unloaded RTT.
+
+Results from 4 December, with the current AIMD rule:
 
 | Mode | Run | Sent / delivered | Delivery ratio | Unique payload goodput (kB/s) | Overload drops |
 |---|---:|---:|---:|---:|---:|
-| Fixed 120 packets/s | 1 | 6514 / 3806 | 58.43% | 62.86 | 2708 |
-| Fixed 120 packets/s | 2 | 6501 / 3789 | 58.28% | 62.58 | 2712 |
-| Fixed 120 packets/s | 3 | 6559 / 3821 | 58.26% | 63.11 | 2738 |
-| AIMD, initial 20 packets/s | 1 | 3198 / 3146 | 98.37% | 51.96 | 52 |
-| AIMD, initial 20 packets/s | 2 | 2942 / 2932 | 99.66% | 48.43 | 10 |
-| AIMD, initial 20 packets/s | 3 | 3165 / 3155 | 99.68% | 52.11 | 10 |
-| Fixed mean | — | — | 58.32% | 62.85 | 2719 |
-| AIMD mean | — | — | 99.24% | 50.83 | 24 |
+| Fixed 120 packets/s | 1 | 5490 / 4043 | 73.64% | 66.78 | 1447 |
+| Fixed 120 packets/s | 2 | 5291 / 3829 | 72.37% | 63.24 | 1462 |
+| Fixed 120 packets/s | 3 | 5892 / 4222 | 71.66% | 69.73 | 1670 |
+| AIMD, initial 20 packets/s | 1 | 1990 / 1951 | 98.04% | 32.22 | 28 |
+| AIMD, initial 20 packets/s | 2 | 3177 / 3158 | 99.40% | 52.16 | 19 |
+| AIMD, initial 20 packets/s | 3 | 3113 / 3098 | 99.52% | 51.17 | 15 |
+| Fixed mean | — | — | 72.56% | 66.58 | 1526 |
+| AIMD mean | — | — | 98.99% | 45.18 | 21 |
 
-The observed fixed sending rate averaged 108.74 packets/s, below its configured
-120 packets/s target but above the bottleneck's 100 packets/s ideal service
-rate. AIMD's observed average was 51.69 packets/s. In AIMD run 2, overload
-events began at about 13.1 seconds; timeout feedback reduced the target rate
-from 90 to 45 packets/s at 15 seconds and again to 22.5 packets/s at 16
-seconds. After successful intervals without timeouts, the target rose by
-5 packets/s at each following control interval. This correlates sender-side
-feedback with the separate Router B overload log without letting the sender
-inspect router state.
+The observed fixed sending rate averaged 92.63 packets/s, below both its
+configured 120 packets/s target and the bottleneck's 100 packets/s ideal
+service rate; it still caused overload drops because the bottleneck has no
+waiting buffer, so two arrivals closer than 10 ms apart collide. AIMD's
+observed average was 45.98 packets/s. AIMD run 1 was disturbed by the
+machine: between 33 and 46 seconds Router B logged overload drops in tight
+clusters (five within 0.3 ms) while AIMD sent only 15–45 packets/s, which
+points to the operating system pausing and then releasing queued packets.
+
+### Effect of the one-decrease-per-event rule
+
+The same experiment was run with the previous AIMD rule, which halved the
+rate in every interval that contained any timeout, immediately before the
+run above on the same machine. The fixed sender's results were nearly
+identical in both batches, so conditions were comparable.
+
+| AIMD rule | Mean delivery ratio | Mean goodput (kB/s) | Mean overload drops | Back-to-back decreases (3 runs) |
+|---|---:|---:|---:|---:|
+| Previous: halve on any timeout | 99.57% | 40.81 | 11 | 7 |
+| Current: halve once per event | 98.99% | 45.18 | 21 | 0 |
+| *Fixed sender, previous-rule batch* | *73.46%* | *67.06* | *1467* | — |
+| *Fixed sender, current-rule batch* | *72.56%* | *66.58* | *1526* | — |
+
+Under the previous rule, losses from one overload usually reached the sender
+in two consecutive one-second intervals, because a probe is only declared lost
+after its one-second timeout. The rate was therefore halved twice in a row,
+in one run down to 6.2 packets/s, and the 5 packets/s additive increase then
+needed many seconds to recover. The earlier 30 November run shows the same
+pattern: in its AIMD run 2 the target fell from 90 to 45 packets/s at
+15 seconds and again to 22.5 packets/s at 16 seconds. With the current rule
+there were no back-to-back decreases, and mean goodput rose by 11% (by about
+26% in the two undisturbed runs), for a few more overload drops.
+
+Sender-side feedback is correlated with the separate Router B overload log
+without letting the sender inspect router state.
 
 In this run, fixed-rate sending achieved higher payload goodput, but delivered
 far fewer probes and caused many more overload drops. AIMD favored delivery
@@ -106,7 +136,8 @@ python -m src.simulator.track_c_experiment --output results/track-c
 ```
 
 The run used for the table is preserved locally under
-`results/track-c-final-20261130/` (ignored by Git). It contains per-run probe
+`results/track-c-20261204-fixed/`, and the previous-rule comparison under
+`results/track-c-20261204-original/` (both ignored by Git). It contains per-run probe
 CSVs, summary CSV/JSON, the observed/target rate time series, overload event
 times, and the combined plot.
 See [the detailed congestion-control explanation](congestion-control-explanation.md)

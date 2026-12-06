@@ -303,17 +303,25 @@ class AIMDSender:
         self._pending_payloads.add(payload_text)
 
     def _drain_responses(self) -> tuple[int, int]:
-        """Wait for this run's outstanding probes to succeed or time out."""
+        """Wait for this run's outstanding probes to succeed or time out.
+
+        Overdue probes are expired here directly, as the fixed-rate sender
+        does, instead of waiting for the Host's listener thread. On a busy
+        machine that thread can wake too late, which would otherwise leave
+        probes pending past the drain deadline and abort the whole run.
+        """
         successes = 0
         timeouts = 0
         deadline = time.monotonic() + self.probe_timeout_s + 0.25
         while self._pending_payloads and time.monotonic() < deadline:
+            self.host._expire_probes()
             new_successes, new_timeouts = self._collect_feedback()
             successes += new_successes
             timeouts += new_timeouts
             if self._pending_payloads:
                 time.sleep(min(0.01, max(0.0, deadline - time.monotonic())))
 
+        self.host._expire_probes()
         new_successes, new_timeouts = self._collect_feedback()
         successes += new_successes
         timeouts += new_timeouts

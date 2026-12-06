@@ -10,7 +10,7 @@ import pytest
 
 from src.algorithm import RateAIMDController
 from src.simulator.aimd_sender import AIMDSender
-from src.simulator.host import HEADER_FORMAT, Host
+from src.simulator.host import HEADER_FORMAT, Host, ProbeResult
 from src.simulator.host_cli import main
 
 
@@ -219,3 +219,136 @@ packet_size_bytes = 100
     assert summary["mode"] == "aimd"
     assert summary["stopped_for_silence"] is False
     assert summary["rate_output"] == str(rate_output)
+
+
+# ----------------------------------------------------------------------
+# Timeout eligibility rule (one decrease per congestion event)
+#
+# These tests feed completed probe results with fixed timestamps straight
+# into the sender's control step, so they do not depend on UDP timing.
+# ----------------------------------------------------------------------
+
+
+class _FakeHost:
+    """Minimal host stand-in that only reports completed probe results."""
+
+    virtual_address = 0
+    probe_timeout = 1.0
+
+    def __init__(self) -> None:
+        """Start with no completed probes."""
+        self.results: list[ProbeResult] = []
+
+    def probe_results(self) -> tuple[ProbeResult, ...]:
+        """Return completed probes in completion order."""
+        return tuple(self.results)
+
+
+def _sender(host: _FakeHost, **kwargs) -> AIMDSender:
+    """Build an AIMD sender with defaults suited to direct control steps."""
+    settings = {
+        "duration": 10,
+        "initial_rate_pps": 80,
+        "min_rate_pps": 5,
+        "max_rate_pps": 150,
+        "additive_increase_pps": 5,
+    }
+    settings.update(kwargs)
+    return AIMDSender(host, destination=5, **settings)
+
+
+def _control_step(
+    sender: AIMDSender,
+    host: _FakeHost,
+    now: float,
+    timeouts_sent_at: tuple[float, ...] = (),
+    successes_sent_at: tuple[float, ...] = (),
+) -> None:
+    """Complete the given probes, then run one control interval at ``now``."""
+    for index, sent_at in enumerate(timeouts_sent_at + successes_sent_at):
+        payload = f"probe-{now}-{index}"
+        status = "timeout" if index < len(timeouts_sent_at) else "success"
+        sender._pending_payloads.add(payload)
+        host.results.append(
+            ProbeResult(
+                identifier=index,
+                destination=5,
+                status=status,
+                rtt=0.1 if status == "success" else None,
+                completed_at=now,
+                sent_at=sent_at,
+                payload=payload,
+            )
+        )
+    successes, timeouts = sender._collect_feedback()
+    sender._apply_interval(0.0, now, successes, timeouts)
+
+
+def test_old_timeouts_do_not_trigger_another_decrease():
+    """A timeout from before the latest decrease does not halve the rate again."""
+    host = _FakeHost()
+    sender = _sender(host)
+
+    _control_step(sender, host, now=2.0, timeouts_sent_at=(0.5,))
+    assert sender.rate_pps == 40
+    assert sender.rate_samples[-1].event == "decrease"
+
+    _control_step(sender, host, now=3.0, timeouts_sent_at=(1.5,))
+    assert sender.rate_pps == 40
+    assert sender.rate_samples[-1].event == "hold"
+
+
+def test_new_timeout_after_decrease_triggers_one_decrease():
+    """A timeout of a probe sent at or after the latest decrease halves again."""
+    host = _FakeHost()
+    sender = _sender(host)
+
+    _control_step(sender, host, now=2.0, timeouts_sent_at=(0.5,))
+    assert sender.rate_pps == 40
+
+    _control_step(sender, host, now=4.0, timeouts_sent_at=(2.0, 2.5))
+    assert sender.rate_pps == 20
+    assert sender.rate_samples[-1].event == "decrease"
+
+
+def test_old_timeouts_still_count_towards_the_silence_limit():
+    """Old timeouts do not cut the rate but still stop a silent receiver."""
+    host = _FakeHost()
+    sender = _sender(host, max_silent_intervals=2)
+
+    _control_step(sender, host, now=2.0, timeouts_sent_at=(0.5,))
+    assert not sender.stopped_for_silence
+
+    _control_step(sender, host, now=3.0, timeouts_sent_at=(1.5,))
+    assert sender.stopped_for_silence
+    assert sender.rate_samples[-1].event == "stop_silent"
+    assert sender.rate_pps == 40
+
+
+def test_success_with_only_old_timeouts_allows_an_increase():
+    """Replies plus only old timeouts count as a clean interval."""
+    host = _FakeHost()
+    sender = _sender(host)
+
+    _control_step(sender, host, now=2.0, timeouts_sent_at=(0.5,))
+    _control_step(
+        sender, host, now=3.0, timeouts_sent_at=(1.5,), successes_sent_at=(2.2,)
+    )
+    assert sender.rate_pps == 45
+    assert sender.rate_samples[-1].event == "increase"
+    assert sender.rate_samples[-1].timeouts == 1
+
+
+def test_timeout_at_minimum_rate_does_not_move_the_cutoff():
+    """At the minimum rate a timeout cannot lower it, so later ones still hold."""
+    host = _FakeHost()
+    sender = _sender(host, initial_rate_pps=5)
+
+    _control_step(sender, host, now=2.0, timeouts_sent_at=(0.2,))
+    assert sender.rate_pps == 5
+
+    _control_step(
+        sender, host, now=3.0, timeouts_sent_at=(1.5,), successes_sent_at=(2.5,)
+    )
+    assert sender.rate_pps == 5
+    assert sender.rate_samples[-1].event == "decrease"

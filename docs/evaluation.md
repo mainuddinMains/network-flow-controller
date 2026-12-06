@@ -66,9 +66,13 @@ bytes divided by 60 seconds, excluding the protocol header and response drain.
 Probe payloads were padded to keep the serialized datagram size identical in
 both modes. The comparison CSV includes target and observed packet rates;
 observed rates are measured in one-second sending windows.
-In AIMD run 1's first five seconds, before the first overload event, successful
-echo RTTs ranged from 177 to 211 ms (median 198 ms), so the one-second timeout
-was over four times the largest observed unloaded RTT.
+AIMD halves its rate at most once per congestion event: a timeout only
+triggers a decrease if its probe was sent at or after the latest decrease.
+In AIMD run 1, before the first overload event at 4.1 seconds, successful echo
+RTTs ranged from 164 to 364 ms (median 180 ms), so the one-second timeout was
+about 2.7 times the largest observed unloaded RTT.
+
+Results from 4 December, with the current AIMD rule:
 
 | Mode | Run | Sent / delivered | Delivery ratio | Unique payload goodput (kB/s) | Overload drops |
 |---|---:|---:|---:|---:|---:|

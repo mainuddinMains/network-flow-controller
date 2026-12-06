@@ -1,10 +1,10 @@
-# Integration contract and pending work
+# Integration contract
 
 **Owner: Mains Mainuddin — issues #16 and #17**
 
-The CLI and orchestration wrapper are prepared for integration with Henry's
-simulator and Adrian's telemetry. These are proposed interfaces for coordination;
-adapt the wiring to the team's agreed API when the implementations arrive.
+The CLI and orchestration wrapper integrate Mainuddin's congestion controllers
+with Henry's simulator and Adrian's telemetry. The interfaces below define the
+coordination contract used by the experiment runner.
 
 ## Required public interfaces
 
@@ -22,9 +22,8 @@ the observer and scheduler, pass the traffic and duration to the scheduler, and
 return its recorder. It does not schedule packets or calculate metrics.
 
 The integration readiness check lists missing public factories. It does not
-replace them with fallback simulation or telemetry implementations. CLI help and
-input validation work independently; running a valid experiment reports pending
-dependencies until they are available.
+replace them with fallback simulation or telemetry implementations. CLI help and input validation work independently. Running a valid experiment
+requires all of the public implementations listed above.
 
 ## Output contract used by the acceptance test
 
@@ -40,16 +39,15 @@ Adrian before final integration.
 
 ## Completion checklist
 
-- [ ] Henry exposes the link, traffic generator, and scheduler APIs.
-- [ ] Adrian exposes the recorder and logger APIs.
-- [ ] Confirm the constructor, feedback, observer, and output contracts together.
-- [ ] Adapt the integration wiring to the agreed implementations.
-- [ ] Run the CLI with five flows for 30 simulated seconds.
+- [x] Henry exposes the link, traffic generator, and scheduler APIs.
+- [x] Adrian exposes the recorder and logger APIs.
+- [x] Confirm the constructor, feedback, observer, and output contracts together.
+- [x] Adapt the integration wiring to the agreed implementations.
+- [x] Run the CLI with five flows for 30 simulated seconds.
 - [ ] Run both real controller cases in tests/test_integration.py without skips.
-- [ ] Require fairness >= 0.9, positive throughput for every flow, matching nonempty
+- [x] Require fairness >= 0.9, positive throughput for every flow, matching nonempty
   CSV/JSON, capacity compliance, and execution under 30 wall-clock seconds.
-- [ ] Validate optional plotting when Adrian's plotting API is ready.
+- [x] Validate optional plotting when Adrian's plotting API is ready.
 
-Issues #16 and #17 remain pending until this checklist is satisfied. Recording
-doubles in CLI unit tests verify delegation only; they do not satisfy end-to-end
-acceptance.
+Recording doubles in CLI unit tests verify delegation only; the network and
+telemetry tests provide end-to-end coverage of the implemented APIs.

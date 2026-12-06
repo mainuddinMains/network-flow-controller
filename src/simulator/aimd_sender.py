@@ -146,6 +146,10 @@ class AIMDSender:
         self._pending_payloads: set[str] = set()
         self._probe_results: list[ProbeResult] = []
         self._consecutive_timeout_intervals = 0
+        # Monotonic time of the latest rate decrease, and the number of
+        # collected timeouts of probes sent at or after it.
+        self._last_decrease_at = float("-inf")
+        self._fresh_timeouts = 0
         self._has_run = False
         self._logger = get_device_logger(f"aimd-{host.virtual_address}")
 
@@ -159,7 +163,12 @@ class AIMDSender:
         self._logger.log(_level, format_event(event, **fields))
 
     def _collect_feedback(self) -> tuple[int, int]:
-        """Collect each newly completed probe from this sender exactly once."""
+        """Collect each newly completed probe from this sender exactly once.
+
+        Returns all new successes and timeouts. Timeouts of probes sent at or
+        after the latest rate decrease are also added to ``_fresh_timeouts``,
+        the count that can trigger the next decrease.
+        """
         results = self.host.probe_results()
         new_results = results[self._results_seen :]
         self._results_seen = len(results)
@@ -174,7 +183,14 @@ class AIMDSender:
                 successes += 1
             elif result.status == "timeout":
                 timeouts += 1
+                if result.sent_at >= self._last_decrease_at:
+                    self._fresh_timeouts += 1
         return successes, timeouts
+
+    def _take_fresh_timeouts(self) -> int:
+        """Return and reset the timeouts that may trigger a rate decrease."""
+        fresh, self._fresh_timeouts = self._fresh_timeouts, 0
+        return fresh
 
     def _record_rate(
         self,
@@ -211,16 +227,30 @@ class AIMDSender:
         successful_replies: int,
         timeouts: int,
     ) -> None:
-        """Apply one control interval and stop after sustained timeout feedback."""
-        self.controller.update(successful_replies, timeouts)
-        if successful_replies:
-            self._consecutive_timeout_intervals = 0
-            event = "increase" if not timeouts else "decrease"
-        elif timeouts:
-            self._consecutive_timeout_intervals += 1
+        """Apply one control interval and stop after sustained timeout feedback.
+
+        Only fresh timeouts (probes sent since the latest decrease) halve the
+        rate. Every timeout, fresh or not, counts towards the silence limit.
+        """
+        fresh_timeouts = self._take_fresh_timeouts()
+        rate_before = self.rate_pps
+        self.controller.update(successful_replies, fresh_timeouts)
+        if fresh_timeouts:
+            # Move the cutoff only when the rate actually fell. At the minimum
+            # rate a timeout cannot lower it, so later timeouts from probes
+            # sent at that same rate must still count and hold the rate.
+            if self.rate_pps < rate_before:
+                self._last_decrease_at = now
             event = "decrease"
+        elif successful_replies:
+            event = "increase"
         else:
             event = "hold"
+
+        if successful_replies:
+            self._consecutive_timeout_intervals = 0
+        elif timeouts:
+            self._consecutive_timeout_intervals += 1
 
         if self._consecutive_timeout_intervals >= self.max_silent_intervals:
             self.stopped_for_silence = True
@@ -278,17 +308,25 @@ class AIMDSender:
         self._pending_payloads.add(payload_text)
 
     def _drain_responses(self) -> tuple[int, int]:
-        """Wait for this run's outstanding probes to succeed or time out."""
+        """Wait for this run's outstanding probes to succeed or time out.
+
+        Overdue probes are expired here directly, as the fixed-rate sender
+        does, instead of waiting for the Host's listener thread. On a busy
+        machine that thread can wake too late, which would otherwise leave
+        probes pending past the drain deadline and abort the whole run.
+        """
         successes = 0
         timeouts = 0
         deadline = time.monotonic() + self.probe_timeout_s + 0.25
         while self._pending_payloads and time.monotonic() < deadline:
+            self.host._expire_probes()
             new_successes, new_timeouts = self._collect_feedback()
             successes += new_successes
             timeouts += new_timeouts
             if self._pending_payloads:
                 time.sleep(min(0.01, max(0.0, deadline - time.monotonic())))
 
+        self.host._expire_probes()
         new_successes, new_timeouts = self._collect_feedback()
         successes += new_successes
         timeouts += new_timeouts
@@ -376,8 +414,14 @@ class AIMDSender:
         successful_replies, timeouts = self._drain_responses()
         if successful_replies or timeouts:
             now = time.monotonic()
-            self.controller.update(successful_replies, timeouts)
-            event = "drain_decrease" if timeouts else "drain_increase"
+            fresh_timeouts = self._take_fresh_timeouts()
+            self.controller.update(successful_replies, fresh_timeouts)
+            if fresh_timeouts:
+                event = "drain_decrease"
+            elif successful_replies:
+                event = "drain_increase"
+            else:
+                event = "drain_hold"
             self._record_rate(
                 started_at,
                 now,

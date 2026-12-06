@@ -3,7 +3,7 @@
 For copy-paste commands to demonstrate and stress-test the senders, see
 [the Track C demo guide](congestion-control-demo.md).
 
-## Elevator pitch
+## Summary
 
 The sender starts by sending a modest number of numbered probes per second.
 Echo replies mean the path is coping, so it cautiously speeds up. Missing
@@ -146,7 +146,7 @@ packets/s.
   sends per one-second interval. The plot overlays observed sender rates with
   cumulative overload-drop events on a common elapsed-time axis.
 
-The measured means across the three repetitions were:
+The measured means across the three repetitions (4 December) were:
 
 | Mode | Mean PDR | Mean payload goodput | Mean overload drops per run |
 |---|---:|---:|---:|

@@ -48,7 +48,7 @@ Their cumulative active-duration rates are 306950, 393420, and 346125 bytes/s.
 The realized random loss percentage can differ from the configured probability.
 The 1 Mbps background source shares the FIFO but is excluded from flow metrics.
 
-## Track C fixed-rate versus AIMD host comparison
+## Track C fixed-rate versus tuned AIMD host comparison
 
 The host-based Track C runner was executed for three 60-second repetitions per
 mode using the same Host A–Router A–Router B–Router D–Host B path and configured
@@ -56,8 +56,8 @@ propagation delays. Router B to Router D used an 800,000 bit/s no-waiting-buffer
 bottleneck. With 1,000-byte serialized datagrams, its ideal service rate is
 100 packets/s. Injected random loss was disabled. The fixed sender targeted
 120 packets/s; AIMD started at 20 packets/s with 5–150 packets/s bounds, a
-5 packets/s additive increase, one-second control intervals, and the default
-one-second response timeout.
+10 packets/s additive increase, a 0.85 multiplicative decrease factor,
+one-second control intervals, and a one-second response timeout.
 
 The sender ran for 60 seconds per repetition. Its response-drain period was
 1.25 seconds (the one-second timeout plus 250 ms). Delivery ratio counts probes
@@ -72,45 +72,53 @@ was over four times the largest observed unloaded RTT.
 
 | Mode | Run | Sent / delivered | Delivery ratio | Unique payload goodput (kB/s) | Overload drops |
 |---|---:|---:|---:|---:|---:|
-| Fixed 120 packets/s | 1 | 6514 / 3806 | 58.43% | 62.86 | 2708 |
-| Fixed 120 packets/s | 2 | 6501 / 3789 | 58.28% | 62.58 | 2712 |
-| Fixed 120 packets/s | 3 | 6559 / 3821 | 58.26% | 63.11 | 2738 |
-| AIMD, initial 20 packets/s | 1 | 3198 / 3146 | 98.37% | 51.96 | 52 |
-| AIMD, initial 20 packets/s | 2 | 2942 / 2932 | 99.66% | 48.43 | 10 |
-| AIMD, initial 20 packets/s | 3 | 3165 / 3155 | 99.68% | 52.11 | 10 |
-| Fixed mean | — | — | 58.32% | 62.85 | 2719 |
-| AIMD mean | — | — | 99.24% | 50.83 | 24 |
+| Fixed 120 packets/s | 1 | 6517 / 3797 | 58.26% | 62.71 | 2720 |
+| Fixed 120 packets/s | 2 | 6518 / 3780 | 57.99% | 62.43 | 2738 |
+| Fixed 120 packets/s | 3 | 6510 / 3794 | 58.28% | 62.66 | 2716 |
+| AIMD, initial 20 packets/s | 1 | 4280 / 4110 | 96.03% | 67.88 | 170 |
+| AIMD, initial 20 packets/s | 2 | 4164 / 4087 | 98.15% | 67.50 | 77 |
+| AIMD, initial 20 packets/s | 3 | 4291 / 4206 | 98.02% | 69.47 | 85 |
+| Fixed mean | — | — | 58.18% | 62.60 | 2725 |
+| AIMD mean | — | — | 97.40% | 68.29 | 111 |
 
-The observed fixed sending rate averaged 108.74 packets/s, below its configured
+The observed fixed sending rate averaged 108.58 packets/s, below its configured
 120 packets/s target but above the bottleneck's 100 packets/s ideal service
-rate. AIMD's observed average was 51.69 packets/s. In AIMD run 2, overload
-events began at about 13.1 seconds; timeout feedback reduced the target rate
-from 90 to 45 packets/s at 15 seconds and again to 22.5 packets/s at 16
-seconds. After successful intervals without timeouts, the target rose by
-5 packets/s at each following control interval. This correlates sender-side
-feedback with the separate Router B overload log without letting the sender
-inspect router state.
+rate. AIMD's observed average was 70.74 packets/s. In AIMD run 1, the target
+reached 100 packets/s; timeout feedback reduced it to 85 and then 72.25
+packets/s in successive intervals. Clean feedback later resumed additive
+increases of 10 packets/s. The independent Router B overload log corroborates
+these sender-side timeout signals without the sender inspecting router state.
 
-In this run, fixed-rate sending achieved higher payload goodput, but delivered
-far fewer probes and caused many more overload drops. AIMD favored delivery
-ratio and fewer drops at the cost of lower goodput. Results vary with pacing
-and operating-system scheduling. The zero-waiting-buffer model also discards
-arrivals during serialization, so timing variation affects utilization. These
-are observations from this educational probe experiment, not a general claim
-that AIMD always has lower goodput or higher delivery ratio.
+In this repeat, tuned AIMD averaged about 9% higher payload goodput than
+fixed-rate, with a much higher delivery ratio and far fewer overload drops.
+This is a measured outcome, not a guarantee: a higher multiplicative decrease
+factor retains more of the sending rate after timeout feedback and can increase
+overload. Results vary with pacing and operating-system
+scheduling. The zero-waiting-buffer model also discards arrivals during
+serialization, so timing variation affects utilization.
 
 The reproducible command is:
 
 ```bash
-python -m src.simulator.track_c_experiment --output results/track-c
+python -m src.simulator.track_c_experiment --seed 20261206 --output results/track-c
 ```
 
 The run used for the table is preserved locally under
-`results/track-c-final-20261130/` (ignored by Git). It contains per-run probe
+`results/track-c-tuned-20261202/` (ignored by Git). It contains per-run probe
 CSVs, summary CSV/JSON, the observed/target rate time series, overload event
 times, and the combined plot.
 See [the detailed congestion-control explanation](congestion-control-explanation.md)
 for sender operation and direct links to the source files and artifacts.
+
+The seeded report-data refresh is stored under
+`results/report-data-20261206/` (ignored by Git); its `data-index.json` maps the
+raw runs, aggregate CSVs, and labeled result tables. The host comparison runner
+accepts `--seed` and records paired per-run seeds, successful-probe RTT
+statistics, timeout and send-failure counts, wall-clock duration, status, and
+cross-run aggregates. Random loss remains disabled in this comparison, so its
+recorded seeds do not drive random loss decisions. The discrete-event baseline
+does not model per-probe deadlines; its packet drops are reported separately
+and its timeout count is marked not modeled, rather than equated with drops.
 
 ## Validation
 

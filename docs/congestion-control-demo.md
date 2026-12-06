@@ -38,6 +38,7 @@ python -m src.simulator.track_c_experiment `
   --aimd-min-rate 5 `
   --aimd-max-rate 100 `
   --additive-increase 10 `
+  --multiplicative-decrease-factor 0.85 `
   --control-interval 1 `
   --probe-timeout 1 `
   --max-silent-intervals 3
@@ -67,7 +68,8 @@ python -m src.simulator.track_c_experiment `
   --aimd-initial-rate 20 `
   --aimd-min-rate 5 `
   --aimd-max-rate 150 `
-  --additive-increase 5 `
+  --additive-increase 10 `
+  --multiplicative-decrease-factor 0.85 `
   --control-interval 1 `
   --probe-timeout 1 `
   --max-silent-intervals 3

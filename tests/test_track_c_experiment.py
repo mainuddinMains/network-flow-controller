@@ -70,6 +70,8 @@ def test_track_c_comparison_runs_three_repetitions_with_matching_packet_sizes(
     assert summary["configuration"]["probe_timeout_seconds"] == 0.25
     assert summary["configuration"]["response_drain_seconds"] == 0.5
     assert summary["configuration"]["injected_random_loss"] is False
+    assert summary["configuration"]["additive_increase_pps"] == 10
+    assert summary["configuration"]["multiplicative_decrease_factor"] == 0.85
     with (output / "summary.json").open(encoding="utf-8") as file:
         summary = json.load(file)
     assert summary["configuration"]["probe_timeout_seconds"] == 0.25
@@ -108,3 +110,9 @@ def test_track_c_comparison_validates_packet_size_before_rate_calculation(tmp_pa
     """Reject an invalid packet size with the documented validation error."""
     with pytest.raises(ValueError, match="packet_size_bytes"):
         run_track_c_comparison(tmp_path, packet_size_bytes=0)
+
+
+def test_track_c_comparison_rejects_non_decreasing_factor(tmp_path):
+    """Reject factors that do not strictly reduce the sending rate."""
+    with pytest.raises(ValueError, match="multiplicative_decrease_factor"):
+        run_track_c_comparison(tmp_path, multiplicative_decrease_factor=1)

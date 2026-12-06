@@ -51,7 +51,7 @@ def _reply(identifier: int, source: int, destination: int) -> bytes:
 
 
 def test_rate_controller_updates_once_and_clamps():
-    """Timeouts take precedence, clean success adds, and bounds are respected."""
+    """Timeouts multiply the rate by the configured factor and clamp bounds."""
     controller = RateAIMDController(
         initial_rate_pps=20,
         min_rate_pps=5,
@@ -60,15 +60,24 @@ def test_rate_controller_updates_once_and_clamps():
     )
 
     assert controller.update(successful_replies=4, timeouts=0) == 25
-    assert controller.update(successful_replies=3, timeouts=1) == 12.5
-    assert controller.update(successful_replies=0, timeouts=0) == 12.5
-    assert controller.update(successful_replies=1, timeouts=0) == 17.5
-    assert controller.update(successful_replies=10, timeouts=0) == 22.5
-    assert controller.update(successful_replies=10, timeouts=0) == 27.5
+    assert controller.update(successful_replies=3, timeouts=1) == pytest.approx(21.25)
+    assert controller.update(successful_replies=0, timeouts=0) == pytest.approx(21.25)
+    assert controller.update(successful_replies=1, timeouts=0) == pytest.approx(26.25)
     assert controller.update(successful_replies=10, timeouts=0) == 30
-    assert controller.update(successful_replies=0, timeouts=4) == 15
-    assert controller.update(successful_replies=0, timeouts=4) == 7.5
-    assert controller.update(successful_replies=0, timeouts=4) == 5
+    assert controller.update(successful_replies=10, timeouts=0) == 30
+    assert controller.update(successful_replies=10, timeouts=0) == 30
+    assert controller.update(successful_replies=0, timeouts=4) == pytest.approx(25.5)
+    assert controller.update(successful_replies=0, timeouts=4) == pytest.approx(21.675)
+    while controller.rate_pps > controller.min_rate_pps:
+        controller.update(successful_replies=0, timeouts=1)
+    assert controller.rate_pps == 5
+
+
+@pytest.mark.parametrize("factor", [0, 1, 1.1])
+def test_rate_controller_rejects_invalid_multiplicative_decrease_factor(factor):
+    """Require a true multiplicative decrease factor between zero and one."""
+    with pytest.raises(ValueError, match="multiplicative_decrease_factor"):
+        RateAIMDController(multiplicative_decrease_factor=factor)
 
 
 def test_aimd_sender_stops_after_timeout_only_intervals(tmp_path):

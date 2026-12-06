@@ -46,22 +46,46 @@ def summarize_probe_csv(
     if any(row["status"] not in valid_statuses for row in rows):
         raise ValueError("probe CSV contains an unknown status")
     sent_packets = sum(row["status"] != "send_failed" for row in rows)
-    successful_payloads = {
-        row["payload"] for row in rows if row["status"] == "success"
-    }
+    successful_rows = [row for row in rows if row["status"] == "success"]
+    successful_payloads = {row["payload"] for row in successful_rows}
     if any(not payload for payload in successful_payloads):
         raise ValueError("successful probes must contain a payload")
+    try:
+        successful_rtts = [float(row["rtt_seconds"]) for row in successful_rows]
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError(
+            "successful probes must contain a valid rtt_seconds value"
+        ) from error
+    if any(not math.isfinite(rtt) or rtt < 0 for rtt in successful_rtts):
+        raise ValueError("successful probe RTTs must be finite and non-negative")
 
     unique_payload_bytes = sum(
         len(payload.encode("utf-8")) for payload in successful_payloads
     )
     successful_probes = len(successful_payloads)
+    timeout_count = sum(row["status"] == "timeout" for row in rows)
+    send_failure_count = sum(row["status"] == "send_failed" for row in rows)
+    rtt_mean = sum(successful_rtts) / len(successful_rtts) if successful_rtts else 0.0
+    rtt_std = (
+        math.sqrt(
+            sum((rtt - rtt_mean) ** 2 for rtt in successful_rtts) / len(successful_rtts)
+        )
+        if successful_rtts
+        else 0.0
+    )
     return {
+        "attempted_probes": len(rows),
         "sent_packets": sent_packets,
         "successful_probes": successful_probes,
+        "timeout_count": timeout_count,
+        "send_failure_count": send_failure_count,
         "packet_delivery_ratio": (
             successful_probes / sent_packets if sent_packets else 0.0
         ),
+        "successful_rtt_mean_seconds": rtt_mean,
+        "successful_rtt_std_seconds": rtt_std,
+        "successful_rtt_min_seconds": min(successful_rtts, default=0.0),
+        "successful_rtt_max_seconds": max(successful_rtts, default=0.0),
         "unique_payload_bytes": unique_payload_bytes,
         "goodput_bytes_per_second": unique_payload_bytes / duration_seconds,
         "overload_drop_count": overload_drop_count,

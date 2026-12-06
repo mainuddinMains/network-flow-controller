@@ -14,15 +14,28 @@ Saint Louis University · Computer Networks
 
 Python 3.10 or newer is required. From the repository root:
 
+PowerShell:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -e ".[dev]"
+```
+
+Linux or macOS:
+
 ```bash
 python3 -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install -e ".[dev]"            # use "pip install -e ." to skip pytest/ruff
+source .venv/bin/activate
+python -m pip install -e ".[dev]"
 ```
+
+Use `python -m pip install -e .` if you do not need the development tools
+(`pytest` and `ruff`).
 
 ## Reproducible Commands
 
-**Run a Track C congestion-control experiment (AIMD, 5 flows, 30 simulated seconds, 10 Mbps link):**
+**Run the discrete-event multi-flow simulation (AIMD, 5 flows, 30 simulated seconds, 10 Mbps link):**
 
 ```bash
 python -m src.simulator \
@@ -30,8 +43,16 @@ python -m src.simulator \
   --output results/run1
 ```
 
-Switch `--algorithm aimd` to `--algorithm reno` for TCP Reno.
+Switch `--algorithm aimd` to `--algorithm reno` for the educational Reno-style
+window controller. It models Reno-like behavior; it is not a full TCP Reno
+implementation.
 Results are written to `results/run1/run.csv` and `results/run1/run.json`.
+This is the discrete-event model; use the host/router comparison below for
+the Track C fixed-rate-versus-AIMD experiment.
+
+The multiline command examples use Bash-style `\` continuations. In
+PowerShell, enter those commands on one line or replace each trailing `\`
+with a backtick.
 
 **Enable an optional router outbound bottleneck**
 
@@ -184,7 +205,8 @@ rate = controller.step({
 
 `CongestionController` is an abstract base class. Both `AIMDController` and
 `RenoController` (with slow start, fast recovery, and RFC 6298 RTT estimation)
-are implemented.
+are implemented as educational congestion-control models, not full TCP
+implementations.
 
 ## Architecture
 
@@ -199,21 +221,19 @@ are implemented.
 
 ## Demo command
 
-Run from the repository root (the folder that contains `src/` and `README.md`):
+Run from the repository root (the folder that contains `src/` and `README.md`).
+Activate the virtual environment using the platform-specific command in
+[Setup](#setup), then run:
 
-```bash
-source .venv/bin/activate
+```text
 python -m src.simulator.network_demo
 ```
 
 ## Detailed output: run each device in its own terminal
 
 To watch every device's log separately, open **six terminals**. In each one,
-go to the repository root and activate the virtual environment:
-
-```bash
-source .venv/bin/activate
-```
+go to the repository root and activate the virtual environment using the
+platform-specific command in [Setup](#setup).
 
 Then start one device per terminal, routers first:
 
@@ -274,7 +294,9 @@ running the tests or the Track C experiment.
 
 ## Documentation
 
+- [Track C design, measurements, and results](docs/congestion-control-explanation.md)
 - [Track C congestion-control demo](docs/congestion-control-demo.md)
+- [Evaluation results](docs/evaluation.md)
 - [Algorithm design](docs/algorithm-design.md)
 - [Integration contract](docs/integration-contract.md)
 - [Progress report](docs/progress-report.md)

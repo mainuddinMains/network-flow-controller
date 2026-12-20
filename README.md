@@ -1,6 +1,8 @@
 # Network Flow Controller
 
-**Mini Internet Project — Track C: Congestion Control**
+A Python network simulator for testing congestion control algorithms (AIMD and TCP Reno). It runs flows that share a bottleneck link and measures throughput, RTT, loss rate and fairness.
+
+**Mini Internet Project**\
 Saint Louis University · Computer Networks
 
 | Name | Role |
